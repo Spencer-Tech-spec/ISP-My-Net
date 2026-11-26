@@ -12,7 +12,7 @@ import base64
 import os
 from datetime import datetime
 from app.database import supabase
-from app.utils.tenant import get_tenant_context, TenantContext, require_owner
+from app.utils.tenant import get_tenant_context, get_optional_tenant_context, TenantContext, require_owner
 from app.client_actions import activate_client
 
 router = APIRouter(prefix="/payhero", tags=["PayHero Gateway"])
@@ -278,13 +278,13 @@ async def payhero_saas_callback(request: Request, background_tasks: BackgroundTa
 @router.post("/customer/stk")
 async def payhero_customer_stk(
     req: PayHeroCustomerPaymentRequest,
-    ctx: TenantContext = Depends(get_tenant_context)
+    ctx: Optional[TenantContext] = Depends(get_optional_tenant_context)
 ):
     """
     ISP subscriber pays for their internet package via PayHero.
-    Uses the ISP's own configured PayHero channel credentials.
+    Uses the ISP's own configured PayHero channel credentials or platform fallback.
     """
-    tenant = ctx.tenant
+    tenant = ctx.tenant if ctx else {}
     api_key = tenant.get("payhero_api_key") or os.getenv("PLATFORM_PAYHERO_API_KEY")
     api_secret = tenant.get("payhero_api_secret") or os.getenv("PLATFORM_PAYHERO_API_SECRET", "")
     channel_id = tenant.get("payhero_channel_id") or os.getenv("PLATFORM_PAYHERO_CHANNEL_ID")

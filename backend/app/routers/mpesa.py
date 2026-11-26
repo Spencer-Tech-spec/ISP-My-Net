@@ -7,7 +7,7 @@ from datetime import datetime
 import os
 from app.database import supabase
 from app.client_actions import activate_client
-from app.utils.tenant import get_tenant_context, TenantContext
+from app.utils.tenant import get_tenant_context, get_optional_tenant_context, TenantContext
 
 router = APIRouter(
     prefix="/mpesa",
@@ -90,7 +90,7 @@ def get_access_token(creds: dict):
 def initiate_stk_push(
     payment: PaymentRequest,
     background_tasks: BackgroundTasks,
-    ctx: TenantContext = Depends(get_tenant_context),
+    ctx: Optional[TenantContext] = Depends(get_optional_tenant_context),
 ):
     creds = get_mpesa_credentials(ctx.tenant if ctx else None)
     passkey = creds.get("PASSKEY")

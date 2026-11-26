@@ -69,6 +69,25 @@ async def get_current_user(
         )
 
 
+async def get_optional_tenant_context(
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
+) -> Optional[TenantContext]:
+    """
+    Optional tenant context for public endpoints (such as Hotspot captive portal).
+    Returns TenantContext if a valid JWT is provided, otherwise None without throwing 401.
+    """
+    if not credentials:
+        return None
+    try:
+        user_response = supabase.auth.get_user(credentials.credentials)
+        if not user_response or not user_response.user:
+            return None
+        return await get_tenant_context(request, user=user_response.user)
+    except Exception:
+        return None
+
+
 async def get_tenant_context(
     request: Request,
     user=Depends(get_current_user),
