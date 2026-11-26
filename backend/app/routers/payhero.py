@@ -296,7 +296,8 @@ async def payhero_customer_stk(
             detail="PayHero is not configured for this ISP. Please configure PayHero in Settings or use standard M-Pesa."
         )
 
-    ref = f"CUST-{ctx.isp_id[:6]}-{int(datetime.utcnow().timestamp())}"
+    isp_ref = ctx.isp_id[:6] if (ctx and getattr(ctx, "isp_id", None)) else "HOTSPOT"
+    ref = f"CUST-{isp_ref}-{int(datetime.utcnow().timestamp())}"
     result = send_payhero_stk(
         amount=req.amount,
         phone=req.phone_number,
@@ -305,21 +306,24 @@ async def payhero_customer_stk(
         api_secret=api_secret,
         reference=ref,
         callback_url=callback_url,
-        provider=tenant.get("payhero_provider", "m-pesa")
+        provider=tenant.get("payhero_provider", "m-pesa") if tenant else "m-pesa"
     )
 
     # Save to customer transactions
     if supabase:
-        supabase.table("mpesa_transactions").insert({
-            "phone_number": req.phone_number,
-            "amount": req.amount,
-            "account_reference": req.account_reference,
-            "checkout_request_id": result.get("reference") or ref,
-            "status": "PENDING",
-            "result_desc": "PayHero STK Initiated",
-            "gateway": "payhero",
-            "isp_id": ctx.isp_id
-        }).execute()
+        try:
+            supabase.table("mpesa_transactions").insert({
+                "phone_number": req.phone_number,
+                "amount": req.amount,
+                "account_reference": req.account_reference,
+                "checkout_request_id": result.get("reference") or ref,
+                "status": "PENDING",
+                "result_desc": "PayHero STK Initiated",
+                "gateway": "payhero",
+                "isp_id": ctx.isp_id if ctx else None
+            }).execute()
+        except Exception as e:
+            print(f"Note: Could not log transaction: {e}")
 
     return {
         "status": "success",

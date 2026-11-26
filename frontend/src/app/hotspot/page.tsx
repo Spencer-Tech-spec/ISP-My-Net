@@ -107,15 +107,16 @@ function HotspotPortalContent() {
                 cleanPhone = "254" + cleanPhone;
             }
 
-            // 1. Trigger M-Pesa STK Push
-            const response = await fetch(`${API_BASE}/api/mpesa/stk_push`, {
+            // 1. Trigger PayHero STK Push
+            const response = await fetch(`${API_BASE}/api/payhero/customer/stk`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                     phone_number: cleanPhone,
                     amount: selectedPackage.price,
                     account_reference: `HOTSPOT-${routerId || "MAIN"}`,
-                    transaction_desc: `Hotspot ${selectedPackage.name}`
+                    customer_name: `Hotspot Customer`,
+                    package_id: String(selectedPackage.id)
                 }),
             });
 
