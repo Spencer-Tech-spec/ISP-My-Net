@@ -316,3 +316,119 @@ async def delete_router(router_id: int):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to delete router: {str(e)}")
 
+@router.get("/routers/live-status")
+async def check_all_routers_status():
+    """
+    Checks the real-time reachability of all registered routers and reports Online / Offline.
+    """
+    if not supabase:
+        return {"status": "error", "routers": []}
+
+    try:
+        res = supabase.table("mikrotik_routers").select("*").execute()
+        routers_list = res.data or []
+        statuses = []
+
+        for r in routers_list:
+            host = r.get("host")
+            port = int(r.get("port") or 8728)
+            is_online = False
+            latency_ms = None
+            
+            if host:
+                try:
+                    import time
+                    start_t = time.time()
+                    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                    s.settimeout(2.0)
+                    conn_res = s.connect_ex((host, port))
+                    s.close()
+                    latency_ms = round((time.time() - start_t) * 1000, 1)
+                    is_online = (conn_res == 0)
+                except Exception:
+                    is_online = False
+
+            now_iso = datetime.utcnow().isoformat()
+            new_status = "online" if is_online else "offline"
+            
+            # Update last_seen and status in database if reachable
+            update_payload = {"status": new_status, "updated_at": now_iso}
+            if is_online:
+                update_payload["last_seen"] = now_iso
+            try:
+                supabase.table("mikrotik_routers").update(update_payload).eq("id", r["id"]).execute()
+            except Exception:
+                pass
+
+            statuses.append({
+                "id": r["id"],
+                "name": r.get("name"),
+                "host": host,
+                "port": port,
+                "status": new_status,
+                "latency_ms": latency_ms if is_online else None,
+                "last_seen": now_iso if is_online else r.get("last_seen")
+            })
+
+        return {"status": "success", "routers": statuses}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/subscribers/live")
+async def get_live_subscribers(router_id: Optional[int] = None):
+    """
+    Returns subscribers who have paid for packages, split into:
+    - Online: Paid and currently active (expires_at > now)
+    - Offline: Expired or exhausted
+    """
+    if not supabase:
+        return {"online": [], "offline": [], "total_online": 0, "total_offline": 0}
+
+    try:
+        now = datetime.utcnow()
+        query = supabase.table("hotspot_vouchers").select("*")
+        if router_id:
+            query = query.eq("router_id", router_id)
+        res = query.order("created_at", desc=True).limit(200).execute()
+        vouchers = res.data or []
+
+        online = []
+        offline = []
+
+        for v in vouchers:
+            expires_at_str = v.get("expires_at")
+            is_active_time = False
+            remaining_mins = 0
+            
+            if expires_at_str:
+                try:
+                    exp = datetime.fromisoformat(expires_at_str.replace("Z", "+00:00")).replace(tzinfo=None)
+                    if exp > now:
+                        is_active_time = True
+                        remaining_mins = int((exp - now).total_seconds() / 60)
+                except Exception:
+                    pass
+
+            v_entry = {
+                **v,
+                "is_online": is_active_time,
+                "remaining_minutes": remaining_mins,
+                "remaining_formatted": f"{remaining_mins // 60}h {remaining_mins % 60}m" if remaining_mins > 60 else f"{remaining_mins}m",
+            }
+
+            if is_active_time and v.get("status") in ["active", "rescued"]:
+                online.append(v_entry)
+            else:
+                offline.append(v_entry)
+
+        return {
+            "status": "success",
+            "total_online": len(online),
+            "total_offline": len(offline),
+            "online": online,
+            "offline": offline
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+

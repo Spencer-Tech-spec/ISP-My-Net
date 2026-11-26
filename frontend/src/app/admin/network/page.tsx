@@ -36,7 +36,7 @@ import {
 import { createClient } from "@/lib/supabase";
 
 export default function NetworkPage() {
-    const [activeTab, setActiveTab] = useState<"routers" | "packages" | "vouchers">("routers");
+    const [activeTab, setActiveTab] = useState<"routers" | "packages" | "vouchers" | "subscribers">("routers");
     const [nodes, setNodes] = useState<any[]>([]);
     const [packages, setPackages] = useState<any[]>([]);
     const [vouchers, setVouchers] = useState<any[]>([]);
@@ -693,6 +693,17 @@ export default function NetworkPage() {
                     <Ticket size={16} />
                     Vouchers & Rescue ({vouchers.length})
                 </button>
+                <button
+                    onClick={() => setActiveTab("subscribers")}
+                    className={`flex items-center gap-2 px-3.5 sm:px-5 py-2 sm:py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-all whitespace-nowrap shrink-0 ${
+                        activeTab === "subscribers"
+                            ? "bg-white text-emerald-600 shadow-md shadow-slate-200"
+                            : "text-slate-600 hover:text-slate-900"
+                    }`}
+                >
+                    <Signal size={16} className={vouchers.filter(v => v.expires_at && new Date(v.expires_at).getTime() > Date.now() && (v.status === 'active' || v.status === 'rescued')).length > 0 ? "text-emerald-500 animate-pulse" : ""} />
+                    Live Subscribers ({vouchers.filter(v => v.expires_at && new Date(v.expires_at).getTime() > Date.now() && (v.status === 'active' || v.status === 'rescued')).length} Online)
+                </button>
             </div>
 
             {/* TAB 1: CONNECTED MIKROTIK ROUTERS */}
@@ -729,9 +740,21 @@ export default function NetworkPage() {
                                                             </p>
                                                         </div>
                                                     </div>
-                                                    <span className="px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest bg-emerald-50 text-emerald-600 border border-emerald-100">
-                                                        Linked
-                                                    </span>
+                                                    <div className="flex flex-col items-end gap-1">
+                                                        <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest flex items-center gap-1.5 ${
+                                                            node.status === "offline"
+                                                                ? "bg-rose-50 text-rose-600 border border-rose-200"
+                                                                : "bg-emerald-50 text-emerald-600 border border-emerald-200"
+                                                        }`}>
+                                                            <span className={`w-2 h-2 rounded-full ${node.status === "offline" ? "bg-rose-500" : "bg-emerald-500 animate-pulse"}`} />
+                                                            {node.status === "offline" ? "Offline" : "Online"}
+                                                        </span>
+                                                        {node.last_seen && (
+                                                            <span className="text-[10px] text-slate-400 font-medium">
+                                                                Seen {new Date(node.last_seen).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                                            </span>
+                                                        )}
+                                                    </div>
                                                 </div>
 
                                                 <div className="mt-6 p-3.5 bg-blue-50/50 rounded-2xl border border-blue-100/60 space-y-1">
@@ -1200,6 +1223,224 @@ export default function NetworkPage() {
                     </div>
                 </div>
             )}
+
+            {/* TAB 4: LIVE SUBSCRIBERS (ONLINE & OFFLINE) */}
+            {activeTab === "subscribers" && (() => {
+                const nowMs = Date.now();
+                const filteredVouchers = vouchers.filter((v) => {
+                    const matchPhone = !searchPhone || (v.phone_number && v.phone_number.includes(searchPhone)) || (v.code && v.code.toLowerCase().includes(searchPhone.toLowerCase()));
+                    const matchRouter = selectedRouterFilter === "all" || String(v.router_id) === String(selectedRouterFilter);
+                    return matchPhone && matchRouter;
+                });
+
+                const onlineList = filteredVouchers.filter((v) => {
+                    if (!v.expires_at) return false;
+                    const exp = new Date(v.expires_at).getTime();
+                    return exp > nowMs && (v.status === "active" || v.status === "rescued");
+                });
+
+                const offlineList = filteredVouchers.filter((v) => {
+                    if (!v.expires_at) return true;
+                    const exp = new Date(v.expires_at).getTime();
+                    return exp <= nowMs || v.status === "expired";
+                });
+
+                const totalRev = vouchers.reduce((acc, v) => acc + (Number(v.price) || 0), 0);
+
+                return (
+                    <div className="space-y-6">
+                        {/* Live KPI Cards */}
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
+                            <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm flex items-center gap-4">
+                                <div className="p-4 rounded-2xl bg-emerald-50 text-emerald-600">
+                                    <Signal size={28} className="animate-pulse" />
+                                </div>
+                                <div>
+                                    <p className="text-xs font-black uppercase tracking-wider text-slate-400">Online Subscribers</p>
+                                    <h3 className="text-3xl font-black text-slate-800 mt-1">{onlineList.length}</h3>
+                                    <p className="text-xs font-bold text-emerald-600 mt-0.5">Paid & Currently Browsing</p>
+                                </div>
+                            </div>
+
+                            <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm flex items-center gap-4">
+                                <div className="p-4 rounded-2xl bg-slate-100 text-slate-500">
+                                    <Clock size={28} />
+                                </div>
+                                <div>
+                                    <p className="text-xs font-black uppercase tracking-wider text-slate-400">Offline / Expired</p>
+                                    <h3 className="text-3xl font-black text-slate-800 mt-1">{offlineList.length}</h3>
+                                    <p className="text-xs font-bold text-slate-500 mt-0.5">Package Time Ended</p>
+                                </div>
+                            </div>
+
+                            <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm flex items-center gap-4">
+                                <div className="p-4 rounded-2xl bg-blue-50 text-blue-600">
+                                    <Zap size={28} />
+                                </div>
+                                <div>
+                                    <p className="text-xs font-black uppercase tracking-wider text-slate-400">Hotspot Revenue</p>
+                                    <h3 className="text-3xl font-black text-slate-800 mt-1">KES {totalRev.toLocaleString()}</h3>
+                                    <p className="text-xs font-bold text-blue-600 mt-0.5">From {vouchers.length} Total Passes</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Search & Filter Bar */}
+                        <div className="bg-white p-5 rounded-3xl border border-slate-100 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-4">
+                            <div className="flex items-center gap-3 w-full sm:w-auto flex-1 max-w-md">
+                                <div className="relative w-full">
+                                    <Search size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                                    <input
+                                        type="text"
+                                        placeholder="Search by Phone (e.g. 0712...) or Voucher..."
+                                        className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                                        value={searchPhone}
+                                        onChange={(e) => setSearchPhone(e.target.value)}
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="flex items-center gap-3 w-full sm:w-auto">
+                                <select
+                                    value={selectedRouterFilter}
+                                    onChange={(e) => setSelectedRouterFilter(e.target.value)}
+                                    className="px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-700 focus:outline-none"
+                                >
+                                    <option value="all">All Routers ({nodes.length})</option>
+                                    {nodes.map((n) => (
+                                        <option key={n.id} value={String(n.id)}>{n.name}</option>
+                                    ))}
+                                </select>
+                                <button
+                                    onClick={fetchAllData}
+                                    className="p-2.5 bg-slate-50 hover:bg-slate-100 text-slate-600 rounded-xl border border-slate-200 transition-colors"
+                                    title="Refresh subscriber status"
+                                >
+                                    <RefreshCw size={18} />
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* Active (Online) Subscribers Table */}
+                        <div className="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden">
+                            <div className="p-5 border-b border-slate-100 bg-emerald-50/40 flex items-center justify-between">
+                                <div className="flex items-center gap-2">
+                                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
+                                    <h4 className="font-extrabold text-slate-800 text-base">🟢 Currently Online Subscribers (Paid & Using)</h4>
+                                    <span className="px-2.5 py-0.5 rounded-full text-xs font-black bg-emerald-100 text-emerald-800">
+                                        {onlineList.length} Active
+                                    </span>
+                                </div>
+                            </div>
+
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-left border-collapse">
+                                    <thead>
+                                        <tr className="border-b border-slate-100 bg-slate-50/60 text-slate-400 font-bold text-xs uppercase tracking-wider">
+                                            <th className="py-4 px-6">Phone Number</th>
+                                            <th className="py-4 px-6">Package</th>
+                                            <th className="py-4 px-6">Paid</th>
+                                            <th className="py-4 px-6">Router</th>
+                                            <th className="py-4 px-6">Time Remaining</th>
+                                            <th className="py-4 px-6">Status</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100 text-sm font-medium text-slate-600">
+                                        {onlineList.length > 0 ? (
+                                            onlineList.map((v) => {
+                                                const expMs = new Date(v.expires_at).getTime();
+                                                const diffMins = Math.max(0, Math.floor((expMs - nowMs) / 60000));
+                                                const timeFormatted = diffMins > 60 ? `${Math.floor(diffMins / 60)}h ${diffMins % 60}m` : `${diffMins}m`;
+
+                                                return (
+                                                    <tr key={v.id} className="hover:bg-slate-50/80 transition-colors">
+                                                        <td className="py-4 px-6 font-extrabold text-slate-900 flex items-center gap-2">
+                                                            <PhoneCall size={16} className="text-emerald-500" />
+                                                            {v.phone_number || "Anonymous User"}
+                                                        </td>
+                                                        <td className="py-4 px-6 font-bold text-slate-700">{v.package_name}</td>
+                                                        <td className="py-4 px-6 font-black text-slate-900">KES {v.price}</td>
+                                                        <td className="py-4 px-6 text-slate-500 font-bold">{v.router_name || "INFINITY"}</td>
+                                                        <td className="py-4 px-6 font-mono text-emerald-600 font-black">
+                                                            {timeFormatted} left
+                                                        </td>
+                                                        <td className="py-4 px-6">
+                                                            <span className="px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider bg-emerald-50 text-emerald-600 border border-emerald-200 flex items-center gap-1.5 w-fit">
+                                                                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                                                                Online
+                                                            </span>
+                                                        </td>
+                                                    </tr>
+                                                );
+                                            })
+                                        ) : (
+                                            <tr>
+                                                <td colSpan={6} className="py-12 text-center text-slate-400 font-bold">
+                                                    No subscribers currently online. Once a user pays for a package, they will appear here live!
+                                                </td>
+                                            </tr>
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        {/* Offline / Expired Subscribers Table */}
+                        <div className="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden">
+                            <div className="p-5 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
+                                <div className="flex items-center gap-2">
+                                    <span className="w-2.5 h-2.5 rounded-full bg-slate-400" />
+                                    <h4 className="font-extrabold text-slate-700 text-base">⚪ Offline Subscribers (Expired)</h4>
+                                    <span className="px-2.5 py-0.5 rounded-full text-xs font-black bg-slate-200 text-slate-700">
+                                        {offlineList.length} Expired
+                                    </span>
+                                </div>
+                            </div>
+
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-left border-collapse">
+                                    <thead>
+                                        <tr className="border-b border-slate-100 bg-slate-50/60 text-slate-400 font-bold text-xs uppercase tracking-wider">
+                                            <th className="py-4 px-6">Phone Number</th>
+                                            <th className="py-4 px-6">Previous Package</th>
+                                            <th className="py-4 px-6">Amount Paid</th>
+                                            <th className="py-4 px-6">Router</th>
+                                            <th className="py-4 px-6">Expired At</th>
+                                            <th className="py-4 px-6">Status</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100 text-sm font-medium text-slate-600">
+                                        {offlineList.length > 0 ? (
+                                            offlineList.slice(0, 15).map((v) => (
+                                                <tr key={v.id} className="hover:bg-slate-50/80 transition-colors opacity-75">
+                                                    <td className="py-4 px-6 font-bold text-slate-800">{v.phone_number || "Unknown"}</td>
+                                                    <td className="py-4 px-6 text-slate-600">{v.package_name}</td>
+                                                    <td className="py-4 px-6 font-bold text-slate-700">KES {v.price}</td>
+                                                    <td className="py-4 px-6 text-slate-500">{v.router_name || "INFINITY"}</td>
+                                                    <td className="py-4 px-6 text-slate-400 text-xs font-mono">
+                                                        {v.expires_at ? new Date(v.expires_at).toLocaleString() : "Exhausted"}
+                                                    </td>
+                                                    <td className="py-4 px-6">
+                                                        <span className="px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider bg-slate-100 text-slate-500 border border-slate-200">
+                                                            Offline
+                                                        </span>
+                                                    </td>
+                                                </tr>
+                                            ))
+                                        ) : (
+                                            <tr>
+                                                <td colSpan={6} className="py-10 text-center text-slate-400 font-bold">
+                                                    No expired subscribers yet.
+                                                </td>
+                                            </tr>
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                );
+            })()}
 
             {/* MODAL 1: ADD MIKROTIK ROUTER */}
             {showAddModal && (
