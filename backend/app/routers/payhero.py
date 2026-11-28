@@ -61,7 +61,7 @@ def get_platform_payhero_credentials():
     api_key = os.getenv("PLATFORM_PAYHERO_API_KEY")
     api_secret = os.getenv("PLATFORM_PAYHERO_API_SECRET")
     channel_id = os.getenv("PLATFORM_PAYHERO_CHANNEL_ID")
-    callback_url = os.getenv("PLATFORM_PAYHERO_CALLBACK_URL", "https://api.mynet-isp.com/payhero/saas/callback")
+    callback_url = os.getenv("PLATFORM_PAYHERO_CALLBACK_URL", "https://isp-my-net.onrender.com/payhero/saas/callback")
 
     return {
         "api_key": api_key,
@@ -288,7 +288,7 @@ async def payhero_customer_stk(
     api_key = tenant.get("payhero_api_key") or os.getenv("PLATFORM_PAYHERO_API_KEY")
     api_secret = tenant.get("payhero_api_secret") or os.getenv("PLATFORM_PAYHERO_API_SECRET", "")
     channel_id = tenant.get("payhero_channel_id") or os.getenv("PLATFORM_PAYHERO_CHANNEL_ID")
-    callback_url = os.getenv("PAYHERO_CUSTOMER_CALLBACK_URL", "https://api.mynet-isp.com/payhero/customer/callback")
+    callback_url = os.getenv("PAYHERO_CUSTOMER_CALLBACK_URL", "https://isp-my-net.onrender.com/payhero/customer/callback")
 
     if not api_key or not channel_id:
         raise HTTPException(
