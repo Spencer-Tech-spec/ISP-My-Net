@@ -314,7 +314,7 @@ def _create_hotspot_voucher_for_tx(tx_row: dict, receipt: str) -> Optional[dict]
     except Exception:
         pass
 
-    router_id, package_id = _parse_tx_metadata(tx_row.get("account_reference", ""))
+    router_id, package_id = _parse_tx_metadata(tx_row.get("account_reference") or tx_row.get("result_desc", ""))
     amount = int(round(float(tx_row.get("amount") or 0)))
     pkg = None
     try:
@@ -413,18 +413,16 @@ async def payhero_customer_stk(
     payhero_ref = result.get("reference") or ref
     acct_ref = f"{req.account_reference}|PKG:{req.package_id}" if req.package_id else req.account_reference
 
-    # Save to customer transactions
+    # Save to customer transactions (using only columns present in mpesa_transactions)
     if supabase:
         try:
             supabase.table("mpesa_transactions").insert({
                 "phone_number": req.phone_number,
                 "amount": int(round(req.amount)),
-                "account_reference": acct_ref,
                 "checkout_request_id": payhero_ref,
                 "merchant_request_id": ref,
                 "status": "PENDING",
-                "result_desc": "PayHero STK Initiated",
-                "gateway": "payhero",
+                "result_desc": f"PayHero STK|{acct_ref}",
                 "isp_id": ctx.isp_id if ctx else None
             }).execute()
         except Exception as e:
@@ -446,8 +444,8 @@ async def payhero_customer_status(reference: str):
     """
     tx = _find_tx_by_reference(reference)
 
-    # If still pending, query PayHero directly in case webhook was delayed
-    if tx and tx.get("status") == "PENDING":
+    # If not found or still pending, query PayHero directly in case webhook was delayed
+    if not tx or tx.get("status") == "PENDING":
         api_key = os.getenv("PLATFORM_PAYHERO_API_KEY")
         api_secret = os.getenv("PLATFORM_PAYHERO_API_SECRET", "")
         basic_auth = os.getenv("PLATFORM_PAYHERO_BASIC_AUTH")
@@ -472,21 +470,34 @@ async def payhero_customer_status(reference: str):
                     p_status = str(pdata.get("status") or pdata.get("transaction_status") or "").upper()
                     receipt = pdata.get("provider_reference") or pdata.get("mpesa_receipt") or pdata.get("MpesaReceiptNumber")
                     if p_status in ("SUCCESS", "COMPLETED", "TRUE"):
-                        supabase.table("mpesa_transactions").update({
-                            "status": "COMPLETED",
-                            "result_desc": "PayHero payment verified",
-                            "mpesa_receipt_number": receipt or reference,
-                            "updated_at": datetime.utcnow().isoformat()
-                        }).eq("id", tx["id"]).execute()
-                        tx["status"] = "COMPLETED"
-                        tx["mpesa_receipt_number"] = receipt or reference
+                        final_receipt = (receipt or reference).strip().upper()
+                        if tx:
+                            supabase.table("mpesa_transactions").update({
+                                "status": "COMPLETED",
+                                "result_desc": "PayHero payment verified",
+                                "mpesa_receipt_number": final_receipt,
+                                "updated_at": datetime.utcnow().isoformat()
+                            }).eq("id", tx["id"]).execute()
+                            tx["status"] = "COMPLETED"
+                            tx["mpesa_receipt_number"] = final_receipt
+                        else:
+                            tx = {
+                                "phone_number": pdata.get("phone_number") or "",
+                                "amount": pdata.get("amount") or 0,
+                                "checkout_request_id": reference,
+                                "mpesa_receipt_number": final_receipt,
+                                "status": "COMPLETED",
+                            }
                     elif p_status in ("FAILED", "CANCELLED"):
-                        supabase.table("mpesa_transactions").update({
-                            "status": "FAILED",
-                            "result_desc": "PayHero payment failed or cancelled",
-                            "updated_at": datetime.utcnow().isoformat()
-                        }).eq("id", tx["id"]).execute()
-                        tx["status"] = "FAILED"
+                        if tx:
+                            supabase.table("mpesa_transactions").update({
+                                "status": "FAILED",
+                                "result_desc": "PayHero payment failed or cancelled",
+                                "updated_at": datetime.utcnow().isoformat()
+                            }).eq("id", tx["id"]).execute()
+                            tx["status"] = "FAILED"
+                        else:
+                            tx = {"status": "FAILED", "result_desc": "PayHero payment failed or cancelled"}
             except Exception:
                 pass
 
