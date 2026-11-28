@@ -25,6 +25,7 @@ import { createClient } from "@/lib/supabase";
 function HotspotPortalContent() {
     const searchParams = useSearchParams();
     const routerId = searchParams.get("router");
+    const mikrotikLoginUrl = searchParams.get("link-login") || "http://10.5.50.1/login";
 
     const [activeTab, setActiveTab] = useState<"buy" | "login" | "recover">("buy");
     const [packages, setPackages] = useState<any[]>([]);
@@ -44,6 +45,8 @@ function HotspotPortalContent() {
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
     const [copiedCode, setCopiedCode] = useState(false);
 
+    const [checkingPayment, setCheckingPayment] = useState(false);
+
     const supabase = createClient();
     const API_BASE =
         typeof window !== "undefined" &&
@@ -51,6 +54,16 @@ function HotspotPortalContent() {
         window.location.hostname !== "127.0.0.1"
             ? "/backend-api"
             : process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8000";
+
+    const connectDeviceToMikrotik = (dstUrl = "https://www.google.com") => {
+        try {
+            const sep = mikrotikLoginUrl.includes("?") ? "&" : "?";
+            const authUrl = `${mikrotikLoginUrl}${sep}username=mynet&password=mynet123&dst=${encodeURIComponent(dstUrl)}`;
+            fetch(authUrl, { mode: "no-cors" }).catch(() => {});
+        } catch {
+            // ignore if outside hotspot subnet
+        }
+    };
 
     useEffect(() => {
         const fetchPortalData = async () => {
@@ -130,11 +143,13 @@ function HotspotPortalContent() {
                 throw new Error(data.detail || "Payment initiation failed");
             }
 
-            // 2. Also prepare rescue/pending voucher for smooth user onboarding
+            // 2. Store reference & start waiting for automatic M-Pesa confirmation
             setPaymentSuccess({
                 phone: cleanPhone,
                 package: selectedPackage,
                 amount: selectedPackage.price,
+                reference: data.reference || data.external_reference,
+                status: "PENDING",
                 message: "M-Pesa STK PIN prompt sent to your phone! Complete the payment on your device."
             });
         } catch (err: any) {
@@ -144,6 +159,43 @@ function HotspotPortalContent() {
         }
     };
 
+    const checkPaymentStatus = async (ref: string) => {
+        if (!ref) return;
+        setCheckingPayment(true);
+        try {
+            const res = await fetch(`${API_BASE}/api/payhero/customer/status?reference=${encodeURIComponent(ref)}`);
+            const data = await res.json();
+            if (data.status === "COMPLETED" && data.confirmed) {
+                connectDeviceToMikrotik();
+                setLoginSuccess({
+                    code: data.mpesa_receipt || ref,
+                    packageName: data.voucher?.package_name || paymentSuccess?.package?.name || "Hotspot Pass",
+                    duration: data.voucher?.duration_minutes
+                        ? `${data.voucher.duration_minutes} Minutes`
+                        : paymentSuccess?.package?.duration_label || "Active",
+                    speed: data.voucher?.speed_limit || paymentSuccess?.package?.speed_limit || "5M/5M",
+                });
+                setPaymentSuccess(null);
+                setActiveTab("login");
+            } else if (data.status === "FAILED") {
+                setPaymentSuccess(null);
+                setErrorMessage("M-Pesa payment was cancelled or failed. Please try again.");
+            }
+        } catch {
+            // keep polling silently
+        } finally {
+            setCheckingPayment(false);
+        }
+    };
+
+    useEffect(() => {
+        if (!paymentSuccess?.reference || paymentSuccess.status !== "PENDING") return;
+        const interval = setInterval(() => {
+            checkPaymentStatus(paymentSuccess.reference);
+        }, 3000);
+        return () => clearInterval(interval);
+    }, [paymentSuccess?.reference, paymentSuccess?.status]);
+
     const handleVoucherLogin = async (e: React.FormEvent) => {
         e.preventDefault();
         setLoginProcessing(true);
@@ -151,28 +203,25 @@ function HotspotPortalContent() {
 
         try {
             const cleanCode = voucherCode.trim().toUpperCase();
-            
-            // Check voucher in Supabase
-            const { data: vData, error } = await supabase
-                .from("hotspot_vouchers")
-                .select("*")
-                .ilike("code", cleanCode)
-                .single();
 
-            if (error || !vData) {
-                throw new Error("Invalid voucher code. Please check your spelling or contact support.");
+            // Verify M-Pesa transaction code (or voucher code) via backend
+            const res = await fetch(`${API_BASE}/api/payhero/customer/verify-mpesa`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ mpesa_code: cleanCode }),
+            });
+            const vData = await res.json();
+
+            if (!res.ok) {
+                throw new Error(vData.detail || "M-Pesa code not found or payment not completed.");
             }
 
-            if (vData.status === "expired") {
-                throw new Error("This voucher code has expired.");
-            }
-
-            // Mark as active/connected
+            connectDeviceToMikrotik();
             setLoginSuccess({
-                code: vData.code,
-                packageName: vData.package_name,
+                code: vData.mpesa_receipt || cleanCode,
+                packageName: vData.package_name || "Hotspot Pass",
                 duration: `${vData.duration_minutes || 60} Minutes`,
-                speed: vData.speed_limit || "High Speed",
+                speed: vData.speed_limit || "5M/5M",
             });
         } catch (err: any) {
             setErrorMessage(err.message);
@@ -287,7 +336,7 @@ function HotspotPortalContent() {
                                 : "text-slate-400 hover:text-slate-200"
                         }`}
                     >
-                        <KeyRound size={14} /> Enter Voucher
+                        <KeyRound size={14} /> M-Pesa Code
                     </button>
                     <button
                         onClick={() => {
@@ -315,13 +364,13 @@ function HotspotPortalContent() {
                     <>
                         {paymentSuccess ? (
                             <div className="bg-slate-950 rounded-3xl border border-slate-800 p-8 text-center space-y-6 animate-in zoom-in-95">
-                                <div className="w-16 h-16 bg-emerald-500/10 text-emerald-400 rounded-full flex items-center justify-center mx-auto">
-                                    <CheckCircle2 size={36} />
+                                <div className="w-16 h-16 bg-blue-500/10 text-blue-400 rounded-full flex items-center justify-center mx-auto">
+                                    <Loader2 size={36} className="animate-spin" />
                                 </div>
                                 <div>
-                                    <h3 className="text-2xl font-black text-white">M-Pesa STK Sent!</h3>
+                                    <h3 className="text-2xl font-black text-white">Waiting for M-Pesa Confirmation...</h3>
                                     <p className="text-slate-400 text-sm mt-2">
-                                        Enter your <strong>M-Pesa PIN</strong> on your phone (<strong>{paymentSuccess.phone}</strong>) for <strong>KES {paymentSuccess.amount}</strong>.
+                                        Enter your <strong>M-Pesa PIN</strong> on your phone (<strong>{paymentSuccess.phone}</strong>) for <strong>KES {paymentSuccess.amount}</strong>. Once confirmed, you will be connected automatically.
                                     </p>
                                 </div>
 
@@ -342,17 +391,25 @@ function HotspotPortalContent() {
 
                                 <div className="space-y-3">
                                     <button
+                                        onClick={() => checkPaymentStatus(paymentSuccess.reference)}
+                                        disabled={checkingPayment}
+                                        className="w-full py-3.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-2xl text-sm transition-all shadow-lg shadow-blue-600/30 flex items-center justify-center gap-2 disabled:opacity-60"
+                                    >
+                                        {checkingPayment ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
+                                        {checkingPayment ? "Confirming Payment..." : "I Have Entered PIN — Confirm Now"}
+                                    </button>
+                                    <button
                                         onClick={() => {
                                             setActiveTab("login");
                                             setPaymentSuccess(null);
                                         }}
-                                        className="w-full py-3.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-2xl text-sm transition-all shadow-lg shadow-blue-600/30"
+                                        className="w-full py-2.5 text-blue-400 hover:text-blue-300 font-bold text-xs"
                                     >
-                                        I Have Paid / Enter Voucher Code →
+                                        Already paid? Enter M-Pesa Code →
                                     </button>
                                     <button
                                         onClick={() => setPaymentSuccess(null)}
-                                        className="w-full py-2.5 text-slate-400 hover:text-white font-bold text-xs"
+                                        className="w-full py-2 text-slate-400 hover:text-white font-bold text-xs"
                                     >
                                         Cancel or Pay Again
                                     </button>
@@ -451,13 +508,17 @@ function HotspotPortalContent() {
                                     <Wifi size={36} className="animate-pulse" />
                                 </div>
                                 <div>
-                                    <h3 className="text-2xl font-black text-white">Internet Connected!</h3>
+                                    <h3 className="text-2xl font-black text-white">Payment Confirmed &amp; Connected!</h3>
                                     <p className="text-slate-400 text-sm mt-1">
                                         You are now online with <strong>{loginSuccess.packageName}</strong>.
                                     </p>
                                 </div>
 
                                 <div className="p-4 bg-slate-900 rounded-2xl border border-slate-800 text-left space-y-2 text-xs">
+                                    <div className="flex justify-between font-bold">
+                                        <span className="text-slate-400">M-Pesa / Pass Code:</span>
+                                        <span className="text-blue-400 font-mono">{loginSuccess.code}</span>
+                                    </div>
                                     <div className="flex justify-between font-bold">
                                         <span className="text-slate-400">Duration:</span>
                                         <span className="text-white">{loginSuccess.duration}</span>
@@ -469,7 +530,7 @@ function HotspotPortalContent() {
                                 </div>
 
                                 <a
-                                    href="https://www.google.com"
+                                    href={`${mikrotikLoginUrl}${mikrotikLoginUrl.includes("?") ? "&" : "?"}username=mynet&password=mynet123&dst=${encodeURIComponent("https://www.google.com")}`}
                                     className="w-full py-4 bg-emerald-600 hover:bg-emerald-500 text-white font-black rounded-2xl text-base shadow-xl shadow-emerald-600/30 flex items-center justify-center gap-2 transition-all block"
                                 >
                                     Start Browsing Internet →
@@ -478,20 +539,22 @@ function HotspotPortalContent() {
                         ) : (
                             <form onSubmit={handleVoucherLogin} className="space-y-5">
                                 <div className="text-center space-y-1 mb-2">
-                                    <h3 className="text-xl font-extrabold text-white">Login with Voucher</h3>
-                                    <p className="text-xs text-slate-400">Enter the voucher code sent to your phone or SMS.</p>
+                                    <h3 className="text-xl font-extrabold text-white">Connect with M-Pesa Code</h3>
+                                    <p className="text-xs text-slate-400">
+                                        Already paid but didn&apos;t get connected? Enter your M-Pesa confirmation code (or voucher) to verify and connect.
+                                    </p>
                                 </div>
 
                                 <div>
                                     <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-1.5">
-                                        Voucher Code
+                                        M-Pesa Transaction Code
                                     </label>
                                     <div className="relative">
                                         <KeyRound className="w-5 h-5 absolute left-4 top-1/2 -translate-y-1/2 text-slate-500" />
                                         <input
                                             type="text"
                                             required
-                                            placeholder="e.g. MNET-849-2XQ"
+                                            placeholder="e.g. UA84K9L2M1"
                                             className="w-full pl-12 pr-4 py-3.5 bg-slate-900 border border-slate-800 rounded-2xl text-white font-mono font-bold text-lg uppercase tracking-wider focus:outline-none focus:ring-2 focus:ring-blue-500"
                                             value={voucherCode}
                                             onChange={(e) => setVoucherCode(e.target.value)}
@@ -505,7 +568,7 @@ function HotspotPortalContent() {
                                     className="w-full py-4 bg-blue-600 hover:bg-blue-500 text-white font-black rounded-2xl text-base shadow-xl shadow-blue-600/30 flex items-center justify-center gap-2 transition-all disabled:opacity-50"
                                 >
                                     {loginProcessing ? <Loader2 className="w-5 h-5 animate-spin" /> : <Wifi className="w-5 h-5" />}
-                                    Connect to Internet
+                                    {loginProcessing ? "Confirming Payment..." : "Verify & Connect to Internet"}
                                 </button>
                             </form>
                         )}

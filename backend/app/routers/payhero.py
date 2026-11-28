@@ -10,7 +10,7 @@ from typing import Optional
 import requests
 import base64
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 from app.database import supabase
 from app.utils.tenant import get_tenant_context, get_optional_tenant_context, TenantContext, require_owner
 from app.client_actions import activate_client
@@ -33,6 +33,9 @@ class PayHeroCustomerPaymentRequest(BaseModel):
     account_reference: str = "MyNetISP"
     customer_name: Optional[str] = None
     package_id: Optional[str] = None
+
+class VerifyMpesaCodeRequest(BaseModel):
+    mpesa_code: str
 
 class PayHeroSettingsRequest(BaseModel):
     payhero_api_key: Optional[str] = None
@@ -275,6 +278,104 @@ async def payhero_saas_callback(request: Request, background_tasks: BackgroundTa
 
 # ─── Endpoints: Customer Internet Payments via PayHero ─────────────────────────
 
+def _parse_tx_metadata(account_reference: str):
+    """Extracts router_id and package_id from account_reference like 'HOTSPOT-8|PKG:2'."""
+    router_id = None
+    package_id = None
+    if not account_reference:
+        return router_id, package_id
+    parts = str(account_reference).split("|")
+    for part in parts:
+        if part.startswith("HOTSPOT-"):
+            val = part.replace("HOTSPOT-", "").strip()
+            if val.isdigit():
+                router_id = int(val)
+        elif part.startswith("PKG:"):
+            val = part.replace("PKG:", "").strip()
+            if val.isdigit():
+                package_id = int(val)
+    return router_id, package_id
+
+
+def _create_hotspot_voucher_for_tx(tx_row: dict, receipt: str) -> Optional[dict]:
+    """Creates or returns an active hotspot_vouchers record for a completed PayHero transaction."""
+    if not supabase or not tx_row:
+        return None
+    code = (receipt or tx_row.get("checkout_request_id") or "").strip().upper()
+    if not code:
+        return None
+
+    try:
+        existing = supabase.table("hotspot_vouchers").select("*").or_(
+            f"mpesa_receipt.eq.{code},code.eq.{code}"
+        ).limit(1).execute()
+        if existing.data:
+            return existing.data[0]
+    except Exception:
+        pass
+
+    router_id, package_id = _parse_tx_metadata(tx_row.get("account_reference", ""))
+    amount = int(round(float(tx_row.get("amount") or 0)))
+    pkg = None
+    try:
+        if package_id:
+            p_res = supabase.table("hotspot_packages").select("*").eq("id", package_id).limit(1).execute()
+            if p_res.data:
+                pkg = p_res.data[0]
+        if not pkg and amount > 0:
+            p_res = supabase.table("hotspot_packages").select("*").eq("price", amount).limit(1).execute()
+            if p_res.data:
+                pkg = p_res.data[0]
+    except Exception:
+        pass
+
+    duration_minutes = int(pkg.get("duration_minutes") or 60) if pkg else 60
+    package_name = pkg.get("name") if pkg else f"Hotspot KES {amount}"
+    speed_limit = pkg.get("speed_limit") if pkg else "5M/5M"
+    now = datetime.utcnow()
+    expires_at = (now + timedelta(minutes=duration_minutes)).isoformat()
+
+    voucher_payload = {
+        "code": code,
+        "router_id": router_id,
+        "package_id": pkg.get("id") if pkg else package_id,
+        "package_name": package_name,
+        "price": amount,
+        "phone_number": tx_row.get("phone_number") or "",
+        "mpesa_receipt": code,
+        "status": "active",
+        "duration_minutes": duration_minutes,
+        "speed_limit": speed_limit,
+        "allocated_by": "payhero",
+        "used_at": now.isoformat(),
+        "expires_at": expires_at,
+    }
+    try:
+        ins = supabase.table("hotspot_vouchers").insert(voucher_payload).execute()
+        return ins.data[0] if ins.data else voucher_payload
+    except Exception as e:
+        print(f"[PayHero] Could not create hotspot_voucher: {e}")
+        return voucher_payload
+
+
+def _find_tx_by_reference(ref_a: Optional[str], ref_b: Optional[str] = None) -> Optional[dict]:
+    """Finds a transaction in mpesa_transactions matching either checkout_request_id or merchant_request_id."""
+    if not supabase:
+        return None
+    for candidate in [ref_a, ref_b]:
+        if not candidate:
+            continue
+        try:
+            res = supabase.table("mpesa_transactions").select("*").or_(
+                f"checkout_request_id.eq.{candidate},merchant_request_id.eq.{candidate}"
+            ).order("created_at", desc=True).limit(1).execute()
+            if res.data:
+                return res.data[0]
+        except Exception:
+            pass
+    return None
+
+
 @router.post("/customer/stk")
 async def payhero_customer_stk(
     req: PayHeroCustomerPaymentRequest,
@@ -309,14 +410,18 @@ async def payhero_customer_stk(
         provider=tenant.get("payhero_provider", "m-pesa") if tenant else "m-pesa"
     )
 
+    payhero_ref = result.get("reference") or ref
+    acct_ref = f"{req.account_reference}|PKG:{req.package_id}" if req.package_id else req.account_reference
+
     # Save to customer transactions
     if supabase:
         try:
             supabase.table("mpesa_transactions").insert({
                 "phone_number": req.phone_number,
-                "amount": req.amount,
-                "account_reference": req.account_reference,
-                "checkout_request_id": result.get("reference") or ref,
+                "amount": int(round(req.amount)),
+                "account_reference": acct_ref,
+                "checkout_request_id": payhero_ref,
+                "merchant_request_id": ref,
                 "status": "PENDING",
                 "result_desc": "PayHero STK Initiated",
                 "gateway": "payhero",
@@ -328,7 +433,141 @@ async def payhero_customer_stk(
     return {
         "status": "success",
         "message": f"PayHero payment prompt of KES {req.amount:,.2f} sent to {req.phone_number}",
-        "reference": result.get("reference") or ref
+        "reference": payhero_ref,
+        "external_reference": ref
+    }
+
+
+@router.get("/customer/status")
+async def payhero_customer_status(reference: str):
+    """
+    Polls payment confirmation status for a PayHero customer STK transaction.
+    Checks local DB first, then queries PayHero transaction-status if still PENDING.
+    """
+    tx = _find_tx_by_reference(reference)
+
+    # If still pending, query PayHero directly in case webhook was delayed
+    if tx and tx.get("status") == "PENDING":
+        api_key = os.getenv("PLATFORM_PAYHERO_API_KEY")
+        api_secret = os.getenv("PLATFORM_PAYHERO_API_SECRET", "")
+        basic_auth = os.getenv("PLATFORM_PAYHERO_BASIC_AUTH")
+        if basic_auth:
+            auth_header = basic_auth if basic_auth.startswith("Basic ") else f"Basic {basic_auth}"
+        elif api_key:
+            b64_auth = base64.b64encode(f"{api_key}:{api_secret}".encode()).decode("utf-8")
+            auth_header = f"Basic {b64_auth}"
+        else:
+            auth_header = None
+
+        if auth_header:
+            try:
+                resp = requests.get(
+                    f"{PAYHERO_API_BASE_URL}/transaction-status",
+                    params={"reference": reference},
+                    headers={"Authorization": auth_header},
+                    timeout=5
+                )
+                if resp.ok:
+                    pdata = resp.json()
+                    p_status = str(pdata.get("status") or pdata.get("transaction_status") or "").upper()
+                    receipt = pdata.get("provider_reference") or pdata.get("mpesa_receipt") or pdata.get("MpesaReceiptNumber")
+                    if p_status in ("SUCCESS", "COMPLETED", "TRUE"):
+                        supabase.table("mpesa_transactions").update({
+                            "status": "COMPLETED",
+                            "result_desc": "PayHero payment verified",
+                            "mpesa_receipt_number": receipt or reference,
+                            "updated_at": datetime.utcnow().isoformat()
+                        }).eq("id", tx["id"]).execute()
+                        tx["status"] = "COMPLETED"
+                        tx["mpesa_receipt_number"] = receipt or reference
+                    elif p_status in ("FAILED", "CANCELLED"):
+                        supabase.table("mpesa_transactions").update({
+                            "status": "FAILED",
+                            "result_desc": "PayHero payment failed or cancelled",
+                            "updated_at": datetime.utcnow().isoformat()
+                        }).eq("id", tx["id"]).execute()
+                        tx["status"] = "FAILED"
+            except Exception:
+                pass
+
+    if not tx:
+        return {"status": "PENDING", "confirmed": False}
+
+    if tx.get("status") == "COMPLETED":
+        receipt = tx.get("mpesa_receipt_number") or reference
+        voucher = _create_hotspot_voucher_for_tx(tx, receipt)
+        return {
+            "status": "COMPLETED",
+            "confirmed": True,
+            "mpesa_receipt": receipt,
+            "amount": tx.get("amount"),
+            "phone_number": tx.get("phone_number"),
+            "voucher": voucher
+        }
+
+    return {
+        "status": tx.get("status", "PENDING"),
+        "confirmed": False,
+        "message": tx.get("result_desc")
+    }
+
+
+@router.post("/customer/verify-mpesa")
+async def verify_mpesa_receipt_code(req: VerifyMpesaCodeRequest):
+    """
+    Allows a customer who paid via M-Pesa but didn't get connected automatically
+    to enter their M-Pesa transaction code (e.g. UA8...) to confirm payment and connect.
+    """
+    code = req.mpesa_code.strip().upper()
+    if not code or len(code) < 5:
+        raise HTTPException(status_code=400, detail="Please enter a valid M-Pesa confirmation code.")
+    if not supabase:
+        raise HTTPException(status_code=500, detail="Database unavailable.")
+
+    # 1. Check hotspot_vouchers by mpesa_receipt or code
+    v_res = supabase.table("hotspot_vouchers").select("*").or_(
+        f"mpesa_receipt.ilike.{code},code.ilike.{code}"
+    ).order("created_at", desc=True).limit(1).execute()
+
+    voucher = v_res.data[0] if v_res.data else None
+
+    # 2. If not in hotspot_vouchers yet, check completed mpesa_transactions
+    if not voucher:
+        tx_res = supabase.table("mpesa_transactions").select("*").ilike(
+            "mpesa_receipt_number", code
+        ).eq("status", "COMPLETED").order("created_at", desc=True).limit(1).execute()
+        if tx_res.data:
+            voucher = _create_hotspot_voucher_for_tx(tx_res.data[0], code)
+
+    if not voucher:
+        raise HTTPException(
+            status_code=404,
+            detail="M-Pesa code not found or payment is not yet completed. Please check your M-Pesa SMS and try again."
+        )
+
+    if voucher.get("status") == "expired":
+        raise HTTPException(status_code=400, detail="This M-Pesa pass has already expired.")
+
+    expires_at = voucher.get("expires_at")
+    if expires_at:
+        try:
+            exp = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00")).replace(tzinfo=None)
+            if exp <= datetime.utcnow():
+                supabase.table("hotspot_vouchers").update({"status": "expired"}).eq("id", voucher["id"]).execute()
+                raise HTTPException(status_code=400, detail="This M-Pesa pass has expired.")
+        except HTTPException:
+            raise
+        except Exception:
+            pass
+
+    return {
+        "status": "verified",
+        "confirmed": True,
+        "mpesa_receipt": voucher.get("mpesa_receipt") or voucher.get("code"),
+        "package_name": voucher.get("package_name"),
+        "duration_minutes": voucher.get("duration_minutes") or 60,
+        "speed_limit": voucher.get("speed_limit") or "5M/5M",
+        "expires_at": expires_at
     }
 
 
@@ -336,7 +575,7 @@ async def payhero_customer_stk(
 async def payhero_customer_callback(request: Request, background_tasks: BackgroundTasks):
     """
     PayHero webhook for subscriber internet package payments.
-    Triggers client network activation.
+    Marks transaction completed, creates active hotspot voucher, and triggers client activation.
     """
     try:
         data = await request.json()
@@ -346,34 +585,47 @@ async def payhero_customer_callback(request: Request, background_tasks: Backgrou
     print(f"[PayHero Customer Callback] Received: {data}")
     resp_obj = data.get("response", data)
     status_str = str(resp_obj.get("status", "")).upper()
-    reference = resp_obj.get("external_reference") or resp_obj.get("reference")
-    receipt = resp_obj.get("mpesa_receipt") or resp_obj.get("MpesaReceiptNumber")
+    ext_ref = resp_obj.get("external_reference")
+    ph_ref = resp_obj.get("reference")
+    reference = ext_ref or ph_ref
+    receipt = resp_obj.get("mpesa_receipt") or resp_obj.get("MpesaReceiptNumber") or resp_obj.get("provider_reference")
     phone = resp_obj.get("phone") or resp_obj.get("phone_number")
 
     if not supabase or not reference:
         return {"status": "ok"}
 
+    tx = _find_tx_by_reference(ph_ref, ext_ref)
+
     if status_str in ("SUCCESS", "COMPLETED", "TRUE"):
+        final_receipt = (receipt or reference).strip().upper()
         update_data = {
             "status": "COMPLETED",
             "result_desc": "PayHero payment successful",
-            "mpesa_receipt_number": receipt or reference,
+            "mpesa_receipt_number": final_receipt,
             "updated_at": datetime.utcnow().isoformat()
         }
-        res = supabase.table("mpesa_transactions").update(update_data).eq("checkout_request_id", reference).execute()
-        
-        target_phone = phone
-        if not target_phone and res.data:
-            target_phone = res.data[0].get("phone_number")
+        if tx:
+            supabase.table("mpesa_transactions").update(update_data).eq("id", tx["id"]).execute()
+            tx.update(update_data)
+            _create_hotspot_voucher_for_tx(tx, final_receipt)
+        else:
+            supabase.table("mpesa_transactions").update(update_data).eq("checkout_request_id", reference).execute()
 
+        target_phone = phone or (tx.get("phone_number") if tx else None)
         if target_phone:
             print(f"✅ PayHero Customer payment verified for {target_phone}. Activating client service...")
             background_tasks.add_task(activate_client, target_phone)
     else:
-        supabase.table("mpesa_transactions").update({
-            "status": "FAILED",
-            "result_desc": "PayHero payment failed or declined"
-        }).eq("checkout_request_id", reference).execute()
+        if tx:
+            supabase.table("mpesa_transactions").update({
+                "status": "FAILED",
+                "result_desc": "PayHero payment failed or declined"
+            }).eq("id", tx["id"]).execute()
+        else:
+            supabase.table("mpesa_transactions").update({
+                "status": "FAILED",
+                "result_desc": "PayHero payment failed or declined"
+            }).eq("checkout_request_id", reference).execute()
 
     return {"status": "success"}
 
