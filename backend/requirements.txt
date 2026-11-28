@@ -1,6 +1,7 @@
 fastapi
 uvicorn[standard]
-pydantic
+pydantic[email]
+email-validator
 requests
 supabase
 python-dotenv
