@@ -1,7 +1,9 @@
 fastapi
-uvicorn
+uvicorn[standard]
 pydantic
 requests
 supabase
 python-dotenv
 openai
+httpx
+paramiko
