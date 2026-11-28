@@ -45,7 +45,12 @@ function HotspotPortalContent() {
     const [copiedCode, setCopiedCode] = useState(false);
 
     const supabase = createClient();
-    const API_BASE = process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8000";
+    const API_BASE =
+        typeof window !== "undefined" &&
+        window.location.hostname !== "localhost" &&
+        window.location.hostname !== "127.0.0.1"
+            ? "/backend-api"
+            : process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8000";
 
     useEffect(() => {
         const fetchPortalData = async () => {

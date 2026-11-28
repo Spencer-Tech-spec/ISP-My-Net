@@ -8,10 +8,15 @@ const nextConfig: NextConfig = {
   },
   async rewrites() {
     const supabaseTarget = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://asuxwdfunyfsymjhmexx.supabase.co";
+    const backendTarget = process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_BACKEND_URL || "https://isp-my-net.onrender.com";
     return [
       {
         source: "/supabase/:path*",
         destination: `${supabaseTarget}/:path*`,
+      },
+      {
+        source: "/backend-api/:path*",
+        destination: `${backendTarget}/:path*`,
       },
     ];
   },
