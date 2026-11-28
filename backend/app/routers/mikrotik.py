@@ -265,11 +265,15 @@ async def generate_router_script(router_id: int):
 # Router: {router_name} (ID: {router_id})
 # ============================================================
 
-# 1. Enable DNS & Point Hotspot DHCP Network to Router IP (10.5.50.1)
+# 1. Set WiFi SSID to Router Name & Ensure wlan1 is Not Bridged
+/interface wireless set [find default-name=wlan1] mode=ap-bridge ssid="{router_name}" security-profile=default disabled=no
+/interface bridge port remove [find interface=wlan1]
+
+# 2. Enable DNS & Point Hotspot DHCP Network to Router IP (10.5.50.1)
 /ip dns set allow-remote-requests=yes
 /ip dhcp-server network set [find address="10.5.50.0/24"] dns-server=10.5.50.1
 
-# 2. Configure Hotspot Server Profile (IP redirect avoids Android DNS errors)
+# 3. Configure Hotspot Server Profile (IP redirect avoids Android DNS errors)
 /ip hotspot profile set [find] dns-name="" login-by=http-chap,http-pap,cookie use-radius=no
 
 # 3. Allow Walled Garden Access for Cloud Portal, Backend, Supabase & PayHero
