@@ -253,29 +253,39 @@ async def generate_router_script(router_id: int):
             print(f"Error fetching router: {e}")
 
     router_name = router_data.get("name", f"Router-{router_id}") if router_data else f"Router-{router_id}"
-    dns_name = router_data.get("dns_name", "hotspot.mynet.local") if router_data else "hotspot.mynet.local"
-    portal_url = router_data.get("portal_link", f"http://localhost:3000/hotspot?router={router_id}") if router_data else f"http://localhost:3000/hotspot?router={router_id}"
+    frontend_url = os.getenv("FRONTEND_URL", "https://isp-my-net-vkvs.vercel.app").rstrip("/")
+    raw_portal_url = router_data.get("portal_link") if router_data else None
+    if not raw_portal_url or "localhost" in raw_portal_url:
+        portal_url = f"{frontend_url}/hotspot?router={router_id}"
+    else:
+        portal_url = raw_portal_url
 
     script = f"""# ============================================================
 # MY NET BILLING - MIKROTIK HOTSPOT CONFIGURATION SCRIPT
 # Router: {router_name} (ID: {router_id})
 # ============================================================
 
-# 1. Configure Hotspot Server Profile with DNS Name
-/ip hotspot profile set [find default=yes] dns-name="{dns_name}" login-by=http-chap,http-pap,cookie use-radius=no
+# 1. Enable DNS & Point Hotspot DHCP Network to Router IP (10.5.50.1)
+/ip dns set allow-remote-requests=yes
+/ip dhcp-server network set [find address="10.5.50.0/24"] dns-server=10.5.50.1
 
-# 2. Allow Walled Garden Access for Billing & M-Pesa Callbacks
+# 2. Configure Hotspot Server Profile (IP redirect avoids Android DNS errors)
+/ip hotspot profile set [find] dns-name="" login-by=http-chap,http-pap,cookie use-radius=no
+
+# 3. Allow Walled Garden Access for Cloud Portal, Backend, Supabase & PayHero
 /ip hotspot walled-garden
-add dst-host=*.safaricom.co.ke action=allow comment="Allow M-Pesa"
-add dst-host=*.supabase.co action=allow comment="Allow Supabase Cloud"
-add dst-host=*mynet* action=allow comment="Allow Billing Portal"
-add dst-host=localhost action=allow comment="Local Dev Portal"
+add dst-host="*.vercel.app" action=allow comment="Allow Vercel Portal"
+add dst-host="*.onrender.com" action=allow comment="Allow Render Backend"
+add dst-host="*.supabase.co" action=allow comment="Allow Supabase Cloud"
+add dst-host="*.payhero.co.ke" action=allow comment="Allow PayHero Gateway"
+add dst-host="*.safaricom.co.ke" action=allow comment="Allow Safaricom M-Pesa"
+add dst-host="*mynet*" action=allow comment="Allow Billing Portal"
 
-# 3. Create Hotspot User Profile with Shared Limits
+# 4. Create Hotspot User Profile with Shared Limits
 /ip hotspot user profile
-add name="default-billing" keepalive-timeout=5m status-autorefresh=1m transparent-proxy=no
+:if ([:len [find name="default-billing"]] = 0) do={{ add name="default-billing" keepalive-timeout=5m status-autorefresh=1m transparent-proxy=no }}
 
-# 4. Success note
+# 5. Success note
 :put "MyNet Hotspot configuration applied for {router_name}! Hotspot Portal Link: {portal_url}"
 """
 

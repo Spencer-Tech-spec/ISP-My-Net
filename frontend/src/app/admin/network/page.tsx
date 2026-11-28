@@ -2049,7 +2049,30 @@ export default function NetworkPage() {
             )}
 
             {/* MODAL 4: ROUTEROS CONFIGURATION SCRIPT */}
-            {showScriptModal && (
+            {showScriptModal && (() => {
+                const routerScript = `# ============================================================
+# MY NET BILLING - MIKROTIK HOTSPOT CONFIGURATION
+# Router: ${showScriptModal.name} (ID: ${showScriptModal.id})
+# ============================================================
+
+# 1. Enable DNS & Point Hotspot DHCP Network to Router IP (10.5.50.1)
+/ip dns set allow-remote-requests=yes
+/ip dhcp-server network set [find address="10.5.50.0/24"] dns-server=10.5.50.1
+
+# 2. Configure Hotspot Server Profile (IP redirect avoids Android DNS errors)
+/ip hotspot profile set [find] dns-name="" login-by=http-chap,http-pap,cookie use-radius=no
+
+# 3. Allow Walled Garden Access for Cloud Portal, Backend, Supabase & PayHero
+/ip hotspot walled-garden
+add dst-host="*.vercel.app" action=allow comment="Allow Vercel Portal"
+add dst-host="*.onrender.com" action=allow comment="Allow Render Backend"
+add dst-host="*.supabase.co" action=allow comment="Allow Supabase Cloud"
+add dst-host="*.payhero.co.ke" action=allow comment="Allow PayHero Gateway"
+add dst-host="*.safaricom.co.ke" action=allow comment="Allow Safaricom M-Pesa"
+add dst-host="*mynet*" action=allow comment="Allow Billing Portal"
+
+:put "MyNet Hotspot configuration applied for ${showScriptModal.name}!"`;
+                return (
                 <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
                     <div className="bg-slate-900 text-slate-100 rounded-3xl shadow-2xl w-full max-w-2xl overflow-hidden animate-in zoom-in-95 duration-200 border border-slate-800">
                         <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
@@ -2068,27 +2091,11 @@ export default function NetworkPage() {
                                 Copy and paste this script into your MikroTik WinBox Terminal to enable walled garden and redirect users to your billing captive portal.
                             </p>
                             <pre className="p-4 bg-slate-950 rounded-2xl border border-slate-800/80 text-emerald-400 font-mono text-xs overflow-x-auto max-h-72 whitespace-pre leading-relaxed">
-{`# ============================================================
-# MY NET BILLING - MIKROTIK HOTSPOT CONFIGURATION
-# Router: ${showScriptModal.name} (ID: ${showScriptModal.id})
-# ============================================================
-
-/ip hotspot profile set [find default=yes] dns-name="${showScriptModal.dns_name || "hotspot.mynet.local"}" login-by=http-chap,http-pap,cookie use-radius=no
-
-/ip hotspot walled-garden
-add dst-host=*.safaricom.co.ke action=allow comment="Allow M-Pesa"
-add dst-host=*.supabase.co action=allow comment="Allow Supabase Cloud"
-add dst-host=*mynet* action=allow comment="Allow Billing Portal"
-add dst-host=localhost action=allow comment="Local Dev Portal"
-
-:put "MyNet Hotspot configuration applied for ${showScriptModal.name}!"`}
+{routerScript}
                             </pre>
                             <div className="flex gap-3 pt-2">
                                 <button
-                                    onClick={() => {
-                                        const scriptText = `/ip hotspot profile set [find default=yes] dns-name="${showScriptModal.dns_name || "hotspot.mynet.local"}" login-by=http-chap,http-pap,cookie use-radius=no\n/ip hotspot walled-garden\nadd dst-host=*.safaricom.co.ke action=allow\nadd dst-host=*.supabase.co action=allow\nadd dst-host=*mynet* action=allow\nadd dst-host=localhost action=allow`;
-                                        handleCopy(scriptText, "router-script");
-                                    }}
+                                    onClick={() => handleCopy(routerScript, "router-script")}
                                     className="flex-1 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-2"
                                 >
                                     {copiedLink === "router-script" ? <Check size={16} /> : <Copy size={16} />}
@@ -2104,7 +2111,8 @@ add dst-host=localhost action=allow comment="Local Dev Portal"
                         </div>
                     </div>
                 </div>
-            )}
+                );
+            })()}
 
             {/* MODAL 5: QR CODE MODAL */}
             {showQrModal && (
