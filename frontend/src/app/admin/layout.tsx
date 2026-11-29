@@ -58,7 +58,12 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     const [payingFreeze, setPayingFreeze] = useState(false);
     const [freezeMsg, setFreezeMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-    const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8000";
+    const backendUrl =
+        typeof window !== "undefined" &&
+        window.location.hostname !== "localhost" &&
+        window.location.hostname !== "127.0.0.1"
+            ? "/backend-api"
+            : process.env.NEXT_PUBLIC_BACKEND_URL || process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
     const getToken = () => {
         if (typeof window !== "undefined") return localStorage.getItem("isp_token") || "";
