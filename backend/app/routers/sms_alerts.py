@@ -336,13 +336,14 @@ async def get_sms_alert_config(isp_id: str):
 
     offline_data = []
     try:
-        offline_res = (
+        offline_q = (
             supabase.table("mikrotik_routers")
-            .select("id, name, host, port, status, last_seen, updated_at")
-            .eq("isp_id", real_isp_id)
+            .select("id, name, host, port, status, last_seen, updated_at, isp_id")
             .eq("status", "offline")
-            .execute()
         )
+        if isp_id != "auto":
+            offline_q = offline_q.or_(f"isp_id.eq.{real_isp_id},isp_id.is.null")
+        offline_res = offline_q.execute()
         offline_data = offline_res.data or []
     except Exception:
         offline_data = []

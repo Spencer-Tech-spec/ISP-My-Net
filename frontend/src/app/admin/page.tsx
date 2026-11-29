@@ -39,10 +39,11 @@ export default function AdminDashboard() {
         active: 0,
         pending: 0
     });
-    const [routerConfig, setRouterConfig] = useState<{ isConfigured: boolean; host: string; name: string }>({
+    const [routerConfig, setRouterConfig] = useState<{ isConfigured: boolean; host: string; name: string; status: string }>({
         isConfigured: false,
         host: "Not Configured",
-        name: "MikroTik Gateway"
+        name: "MikroTik Gateway",
+        status: "online"
     });
     const [timeframe, setTimeframe] = useState<"today" | "week" | "month">("month");
     const [isRefreshing, setIsRefreshing] = useState(false);
@@ -126,7 +127,8 @@ export default function AdminDashboard() {
                 setRouterConfig({
                     isConfigured: true,
                     host: r.host || "Configured",
-                    name: r.name || "MikroTik Gateway"
+                    name: r.name || "MikroTik Gateway",
+                    status: (r.status || "online").toLowerCase()
                 });
             } else {
                 try {
@@ -146,7 +148,8 @@ export default function AdminDashboard() {
                             setRouterConfig({
                                 isConfigured: true,
                                 host: data.tenant.mikrotik_host,
-                                name: data.tenant.company_name ? `${data.tenant.company_name} Gateway` : "MikroTik Gateway"
+                                name: data.tenant.company_name ? `${data.tenant.company_name} Gateway` : "MikroTik Gateway",
+                                status: "online"
                             });
                         }
                     }
@@ -177,10 +180,17 @@ export default function AdminDashboard() {
                             ISP Operations Center
                         </h2>
                         {routerConfig.isConfigured ? (
-                            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                                MikroTik Router Active
-                            </span>
+                            routerConfig.status === "offline" ? (
+                                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                                    <span className="w-2 h-2 rounded-full bg-rose-500"></span>
+                                    MikroTik Router Offline
+                                </span>
+                            ) : (
+                                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                                    MikroTik Router Active
+                                </span>
+                            )
                         ) : (
                             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200">
                                 <span className="w-2 h-2 rounded-full bg-amber-500"></span>
@@ -344,16 +354,18 @@ export default function AdminDashboard() {
                                 </h3>
                                 <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase tracking-wider ${
                                     routerConfig.isConfigured
-                                        ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                                        ? routerConfig.status === "offline"
+                                            ? "bg-rose-100 text-rose-800 border border-rose-200"
+                                            : "bg-emerald-100 text-emerald-800 border border-emerald-200"
                                         : "bg-slate-100 text-slate-600 border border-slate-200"
                                 }`}>
-                                    {routerConfig.isConfigured ? "ONLINE" : "STANDBY"}
+                                    {routerConfig.isConfigured ? (routerConfig.status === "offline" ? "OFFLINE" : "ONLINE") : "STANDBY"}
                                 </span>
                             </div>
                             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 mt-1">
                                 <span><strong>Host:</strong> {routerConfig.host}</span>
                                 <span>•</span>
-                                <span><strong>Status:</strong> {routerConfig.isConfigured ? "Connected via RouterOS API" : "Awaiting Router Link"}</span>
+                                <span><strong>Status:</strong> {routerConfig.isConfigured ? (routerConfig.status === "offline" ? "Offline / Unreachable" : "Connected via RouterOS API") : "Awaiting Router Link"}</span>
                             </div>
                         </div>
                     </div>
