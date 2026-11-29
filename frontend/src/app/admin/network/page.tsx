@@ -75,8 +75,8 @@ export default function NetworkPage() {
         username: "admin",
         password: "",
         router_type: "MikroTik",
-        hotspot_name: "MyNet Hotspot WiFi",
-        dns_name: "hotspot.mynet.local",
+        hotspot_name: "",
+        dns_name: "",
         location: "",
     });
 
@@ -319,8 +319,8 @@ export default function NetworkPage() {
                 username: "admin",
                 password: "",
                 router_type: "MikroTik",
-                hotspot_name: "MyNet Hotspot WiFi",
-                dns_name: "hotspot.mynet.local",
+                hotspot_name: "",
+                dns_name: "",
                 location: ""
             });
             setTestResult(null);
@@ -847,11 +847,13 @@ export default function NetworkPage() {
                                                 <div className="mt-6 p-3.5 bg-blue-50/50 rounded-2xl border border-blue-100/60 space-y-1">
                                                     <div className="flex items-center justify-between text-xs font-bold text-blue-700">
                                                         <span>Hotspot SSID</span>
-                                                        <span className="text-slate-800">{node.hotspot_name || "MyNet Hotspot"}</span>
+                                                        <span className="text-slate-800">{node.hotspot_name && node.hotspot_name !== "MyNet Hotspot WiFi" ? node.hotspot_name : (node.name || "Hotspot WiFi")}</span>
                                                     </div>
                                                     <div className="flex items-center justify-between text-xs font-bold text-blue-700">
-                                                        <span>DNS Name</span>
-                                                        <span className="text-slate-800 font-mono text-[11px]">{node.dns_name || "hotspot.mynet.local"}</span>
+                                                        <span>Captive Redirect</span>
+                                                        <span className="text-slate-800 font-mono text-[11px]">
+                                                            {node.dns_name && node.dns_name !== "hotspot.mynet.local" ? node.dns_name : "IP Gateway (10.5.50.1)"}
+                                                        </span>
                                                     </div>
                                                 </div>
 
@@ -951,20 +953,20 @@ export default function NetworkPage() {
                             <h3 className="font-extrabold text-xl">How Hotspot Linking Works</h3>
                             <ul className="space-y-3 text-sm text-blue-100 leading-relaxed font-medium">
                                 <li className="flex items-start gap-2">
-                                    <span className="bg-white/20 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs font-bold mt-0.5">1</span>
-                                    <span>Enter MikroTik Router IP & API credentials to link it.</span>
+                                    <span className="bg-white/20 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs font-bold mt-0.5 shrink-0">1</span>
+                                    <span>Click <strong>Link MikroTik</strong> and enter your Router Name (used as WiFi SSID), IP/DDNS, and API credentials.</span>
                                 </li>
                                 <li className="flex items-start gap-2">
-                                    <span className="bg-white/20 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs font-bold mt-0.5">2</span>
-                                    <span>The system gives you a generated <strong>Hotspot Portal URL</strong>.</span>
+                                    <span className="bg-white/20 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs font-bold mt-0.5 shrink-0">2</span>
+                                    <span>Open <strong>Script (&gt;_)</strong> on your router card and paste the RouterOS script into <strong>WinBox → New Terminal</strong> (sets up hotspot IP <code>10.5.50.1</code>, walled garden &amp; auto-login).</span>
                                 </li>
                                 <li className="flex items-start gap-2">
-                                    <span className="bg-white/20 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs font-bold mt-0.5">3</span>
-                                    <span>Apply the copy-paste RouterOS script into your MikroTik terminal.</span>
+                                    <span className="bg-white/20 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs font-bold mt-0.5 shrink-0">3</span>
+                                    <span>No <code>.local</code> DNS is needed — phones redirect directly by gateway IP to your cloud <strong>Hotspot Portal URL</strong>.</span>
                                 </li>
                                 <li className="flex items-start gap-2">
-                                    <span className="bg-white/20 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs font-bold mt-0.5">4</span>
-                                    <span>Users connecting to WiFi see packages, pay via M-Pesa, and get activated immediately!</span>
+                                    <span className="bg-white/20 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs font-bold mt-0.5 shrink-0">4</span>
+                                    <span>Customers connect to WiFi, pay via <strong>M-Pesa</strong>, and get activated immediately (or reconnect with their M-Pesa code)!</span>
                                 </li>
                             </ul>
                         </div>
@@ -1609,17 +1611,17 @@ export default function NetworkPage() {
                                     <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Hotspot Name (SSID)</label>
                                     <input
                                         type="text"
-                                        placeholder="e.g. MyNet Hotspot WiFi"
+                                        placeholder="Defaults to Router Name"
                                         className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                                         value={newNode.hotspot_name}
                                         onChange={(e) => setNewNode({ ...newNode, hotspot_name: e.target.value })}
                                     />
                                 </div>
                                 <div>
-                                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">DNS Captive Domain</label>
+                                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Captive Redirect (Optional)</label>
                                     <input
                                         type="text"
-                                        placeholder="e.g. hotspot.mynet.local"
+                                        placeholder="Blank = IP Gateway (10.5.50.1)"
                                         className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                                         value={newNode.dns_name}
                                         onChange={(e) => setNewNode({ ...newNode, dns_name: e.target.value })}
