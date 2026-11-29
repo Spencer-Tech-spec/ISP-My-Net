@@ -25,6 +25,7 @@ import {
     ShieldAlert
 } from "lucide-react";
 import { createClient } from "@/lib/supabase";
+import { getClientTenantContext } from "@/utils/tenant";
 
 export default function InventoryPage() {
     const [activeTab, setActiveTab] = useState<"catalog" | "assets" | "movements">("catalog");
@@ -84,10 +85,9 @@ export default function InventoryPage() {
     const getApiBase = () => {
         if (typeof window !== "undefined") {
             const host = window.location.hostname;
-            if (host.includes("vercel.app") || host.includes("netlify.app")) {
-                return process.env.NEXT_PUBLIC_BACKEND_URL || process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+            if (host !== "localhost" && host !== "127.0.0.1") {
+                return "/backend-api";
             }
-            return `http://${host}:8000`;
         }
         return process.env.NEXT_PUBLIC_BACKEND_URL || process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
     };
@@ -98,6 +98,8 @@ export default function InventoryPage() {
             if (stored) return stored;
         }
         try {
+            const { isSuperAdmin, ispId } = await getClientTenantContext(supabase);
+            if (!isSuperAdmin && ispId) return ispId;
             const { data } = await supabase.from("isp_tenants").select("id").order("created_at", { ascending: true }).limit(1).maybeSingle();
             return data?.id || null;
         } catch {

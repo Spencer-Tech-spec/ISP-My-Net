@@ -211,6 +211,19 @@ async def register_isp(req: RegisterISPRequest):
             raise Exception("No data returned from tenant creation")
 
         tenant_id = tenant_response.data[0]["id"]
+
+        # Tag owner's auth metadata and profile row with their isp_id for strict tenant isolation
+        try:
+            supabase.auth.admin.update_user_by_id(owner_id, {
+                "user_metadata": {
+                    "full_name": req.owner_name,
+                    "role": "isp_owner",
+                    "isp_id": tenant_id,
+                }
+            })
+            supabase.table("profiles").update({"isp_id": tenant_id}).eq("id", owner_id).execute()
+        except Exception as meta_err:
+            logger.warning(f"Non-fatal metadata isp_id sync warning: {meta_err}")
     except Exception as e:
         # Rollback: delete the profile and auth user we just created
         try:
