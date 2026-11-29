@@ -81,9 +81,11 @@ export default function PayrollAdminPage() {
 
     const handleWithdrawal = async (requestId: number, status: string, transactionReference?: string) => {
         setActionLoading(requestId.toString());
+        const apiBase = typeof window !== "undefined" && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1"
+            ? "/backend-api" : "http://localhost:8000";
         try {
             // Call the backend API we created earlier
-            const response = await fetch(`http://localhost:8000/payroll/withdrawals/${requestId}`, {
+            const response = await fetch(`${apiBase}/payroll/withdrawals/${requestId}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ 
@@ -108,8 +110,10 @@ export default function PayrollAdminPage() {
     const handleCredit = async (e: React.FormEvent) => {
         e.preventDefault();
         setActionLoading("crediting");
+        const apiBase = typeof window !== "undefined" && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1"
+            ? "/backend-api" : "http://localhost:8000";
         try {
-            const response = await fetch(`http://localhost:8000/payroll/credit`, {
+            const response = await fetch(`${apiBase}/payroll/credit`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ 

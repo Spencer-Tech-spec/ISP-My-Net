@@ -55,23 +55,26 @@ export default function SettingsPage() {
         const fetchSettings = async () => {
             setLoading(true);
             try {
-                const { isSuperAdmin, ispId } = await getClientTenantContext(supabase);
+                const { isSuperAdmin, ispId, user } = await getClientTenantContext(supabase);
 
                 // 1. Fetch global settings only for Super Admin
                 const { data: sData } = isSuperAdmin
                     ? await supabase.from('settings').select('*').single()
                     : { data: null };
 
-                // 2. Fetch the active ISP tenant record
+                // 2. Fetch the active ISP tenant record — always use the resolved ispId
                 const storedIspId = typeof window !== "undefined" ? localStorage.getItem("impersonate_isp_id") : null;
                 const targetIspId = storedIspId || ispId;
-                let tQuery = supabase.from('isp_tenants').select('*');
+                let tData: any = null;
                 if (targetIspId) {
-                    tQuery = tQuery.eq('id', targetIspId);
-                } else {
-                    tQuery = tQuery.order('created_at', { ascending: false }).limit(1);
+                    const { data } = await supabase.from('isp_tenants').select('*').eq('id', targetIspId).maybeSingle();
+                    tData = data;
                 }
-                const { data: tData } = await tQuery.maybeSingle();
+                // If still no data and we are an ISP owner (not super admin), try by owner_id
+                if (!tData && !isSuperAdmin && user) {
+                    const { data } = await supabase.from('isp_tenants').select('*').eq('owner_id', user.id).maybeSingle();
+                    tData = data;
+                }
 
                 setSettings((prev) => ({
                     ...prev,
@@ -102,14 +105,18 @@ export default function SettingsPage() {
     const handleSave = async () => {
         setSaving(true);
         try {
-            // 1. Save to settings table
+            // 1. Save to settings table (super admin global)
             await supabase
                 .from('settings')
                 .upsert({ id: 1, ...settings });
 
-            // 2. Save to isp_tenants table so backend APIs pick it up
+            // 2. Save to isp_tenants scoped to this ISP owner
+            const { isSuperAdmin, ispId: resolvedIspId, user } = await getClientTenantContext(supabase);
             const storedIspId = typeof window !== "undefined" ? localStorage.getItem("impersonate_isp_id") : null;
+            const targetIspId = storedIspId || resolvedIspId;
+
             const tenantPayload = {
+                company_name: settings.company_name,
                 mpesa_shortcode: settings.mpesa_shortcode,
                 mpesa_consumer_key: settings.mpesa_consumer_key,
                 mpesa_consumer_secret: settings.mpesa_consumer_secret,
@@ -121,13 +128,11 @@ export default function SettingsPage() {
                 preferred_gateway: settings.preferred_gateway,
             };
 
-            if (storedIspId) {
-                await supabase.from('isp_tenants').update(tenantPayload).eq('id', storedIspId);
-            } else {
-                const { data: firstT } = await supabase.from('isp_tenants').select('id').order('created_at', { ascending: false }).limit(1).maybeSingle();
-                if (firstT?.id) {
-                    await supabase.from('isp_tenants').update(tenantPayload).eq('id', firstT.id);
-                }
+            if (targetIspId) {
+                await supabase.from('isp_tenants').update(tenantPayload).eq('id', targetIspId);
+            } else if (!isSuperAdmin && user) {
+                // fallback: update by owner_id
+                await supabase.from('isp_tenants').update(tenantPayload).eq('owner_id', user.id);
             }
 
             alert("Settings & Gateway credentials saved successfully!");

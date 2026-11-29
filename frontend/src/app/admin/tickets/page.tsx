@@ -60,16 +60,21 @@ export default function TicketsPage() {
         try {
             const { isSuperAdmin, ispId } = await getClientTenantContext(supabase);
 
-            const { data: ticketData, error } = await supabase
+            // Fetch tickets — scope directly by isp_id when available
+            let ticketQuery = supabase
                 .from('support_tickets')
                 .select('*')
                 .order('created_at', { ascending: false });
+            if (!isSuperAdmin && ispId) {
+                ticketQuery = ticketQuery.eq('isp_id', ispId);
+            }
+            const { data: ticketData, error } = await ticketQuery;
 
             if (error) {
                 console.error("Supabase tickets error:", error);
             }
 
-            // Fetch profile info scoped to this ISP
+            // Fetch profile info scoped to this ISP for display (name/address)
             let profQuery = supabase
                 .from('profiles')
                 .select('id, full_name, address, role, isp_id');
@@ -80,12 +85,13 @@ export default function TicketsPage() {
             
             const profileMap = new Map((allProfiles || []).map((p: any) => [p.id, p]));
 
+            // If ticket has no isp_id column, secondary fallback: include tickets
+            // where the client_id belongs to our ISP's profiles
             const scopedTickets = (!isSuperAdmin && ispId)
-                ? (ticketData || []).filter((t: any) =>
-                    (t.isp_id && String(t.isp_id) === String(ispId)) ||
-                    profileMap.has(t.client_id) ||
-                    profileMap.has(t.assigned_employee_id)
-                )
+                ? (ticketData || []).filter((t: any) => {
+                    if (t.isp_id) return String(t.isp_id) === String(ispId);
+                    return profileMap.has(t.client_id);
+                })
                 : (ticketData || []);
 
             const mappedTickets = scopedTickets.map((t: any) => ({
