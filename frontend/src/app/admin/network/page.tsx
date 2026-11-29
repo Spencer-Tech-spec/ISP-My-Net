@@ -141,10 +141,10 @@ export default function NetworkPage() {
     const getApiBase = () => {
         if (typeof window !== "undefined") {
             const host = window.location.hostname;
-            if (host.includes("vercel.app") || host.includes("netlify.app")) {
-                return process.env.NEXT_PUBLIC_BACKEND_URL || process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+            if (host !== "localhost" && host !== "127.0.0.1") {
+                return "/backend-api";
             }
-            return `http://${host}:8000`;
+            return process.env.NEXT_PUBLIC_BACKEND_URL || process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
         }
         return process.env.NEXT_PUBLIC_BACKEND_URL || process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
     };
@@ -164,6 +164,24 @@ export default function NetworkPage() {
                 ? (routerData || []).filter((r: any) => r.isp_id && String(r.isp_id) === String(ispId))
                 : (routerData || []);
             setNodes(scopedRouters);
+
+            // Trigger real-time TCP reachability check for routers
+            if (scopedRouters.length > 0) {
+                fetch(`${API_BASE}/api/mikrotik/routers/live-status`)
+                    .then((r) => (r.ok ? r.json() : null))
+                    .then((liveData) => {
+                        if (liveData?.routers) {
+                            const statusMap = new Map(liveData.routers.map((lr: any) => [lr.id, lr]));
+                            setNodes((prev) =>
+                                prev.map((n) => {
+                                    const live: any = statusMap.get(n.id);
+                                    return live ? { ...n, status: live.status, latency_ms: live.latency_ms, last_seen: live.last_seen } : n;
+                                })
+                            );
+                        }
+                    })
+                    .catch(() => {});
+            }
 
             // 2. Fetch Packages
             const { data: pkgData } = await supabase
