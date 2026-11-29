@@ -1,8 +1,9 @@
 """
 SMS Delivery Utility
-Supports Africa's Talking (recommended for Kenya), TalkSasa, and Twilio SMS.
+Supports Infobip, Africa's Talking, TalkSasa, and Twilio SMS.
 Configured via environment variables:
-  - SMS_PROVIDER: 'africastalking' (default) | 'talksasa' | 'twilio'
+  - SMS_PROVIDER: 'infobip' | 'africastalking' | 'talksasa' | 'twilio'
+  - INFOBIP_API_KEY, INFOBIP_BASE_URL, INFOBIP_SENDER_ID (optional, e.g. 'ServiceSMS')
   - AFRICASTALKING_USERNAME, AFRICASTALKING_API_KEY, AFRICASTALKING_SENDER_ID (optional)
   - TALKSASA_API_KEY, TALKSASA_SENDER_ID
   - TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_SMS_NUMBER
@@ -35,8 +36,11 @@ def send_sms(phone: str, message: str) -> Dict[str, Any]:
     if not formatted:
         return {"success": False, "provider": "none", "detail": "Invalid phone number"}
 
-    provider = os.getenv("SMS_PROVIDER", "africastalking").lower().strip()
+    default_provider = "infobip" if os.getenv("INFOBIP_API_KEY") else "africastalking"
+    provider = os.getenv("SMS_PROVIDER", default_provider).lower().strip()
 
+    if provider == "infobip":
+        return _send_via_infobip(formatted, message)
     if provider == "africastalking":
         return _send_via_africastalking(formatted, message)
     if provider == "talksasa":
@@ -45,6 +49,64 @@ def send_sms(phone: str, message: str) -> Dict[str, Any]:
         return _send_via_twilio(formatted, message)
 
     return {"success": False, "provider": provider, "detail": f"Unsupported SMS_PROVIDER: {provider}"}
+
+
+def _send_via_infobip(to_phone: str, message: str) -> Dict[str, Any]:
+    api_key = os.getenv("INFOBIP_API_KEY", "").strip()
+    base_url = os.getenv("INFOBIP_BASE_URL", "d8g2qr.api.infobip.com").strip()
+    sender_id = os.getenv("INFOBIP_SENDER_ID", "ServiceSMS").strip()
+
+    if not api_key:
+        return {
+            "success": False,
+            "provider": "infobip",
+            "detail": "INFOBIP_API_KEY not configured on server.",
+        }
+
+    if not base_url.startswith("http"):
+        base_url = f"https://{base_url}"
+
+    url = f"{base_url.rstrip('/')}/sms/2/text/advanced"
+    headers = {
+        "Authorization": f"App {api_key}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    payload = {
+        "messages": [
+            {
+                "destinations": [{"to": to_phone.replace("+", "")}],
+                "from": sender_id,
+                "text": message,
+            }
+        ]
+    }
+
+    try:
+        resp = requests.post(url, json=payload, headers=headers, timeout=15)
+        data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {"raw": resp.text}
+        if not resp.ok:
+            return {"success": False, "provider": "infobip", "detail": f"HTTP {resp.status_code}: {data}"}
+
+        messages = data.get("messages", [])
+        if messages:
+            first = messages[0]
+            status_obj = first.get("status", {})
+            group_name = str(status_obj.get("groupName", "")).upper()
+            if group_name in ("PENDING", "DELIVERED", "ACCEPTED"):
+                return {
+                    "success": True,
+                    "provider": "infobip",
+                    "detail": f"{status_obj.get('name', 'SENT')} (id={first.get('messageId', '')})",
+                }
+            return {
+                "success": False,
+                "provider": "infobip",
+                "detail": f"{status_obj.get('name', 'REJECTED')}: {status_obj.get('description', data)}",
+            }
+        return {"success": False, "provider": "infobip", "detail": f"Unexpected response: {data}"}
+    except Exception as e:
+        return {"success": False, "provider": "infobip", "detail": str(e)}
 
 
 def _send_via_africastalking(to_phone: str, message: str) -> Dict[str, Any]:
