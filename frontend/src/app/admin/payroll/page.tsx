@@ -32,12 +32,32 @@ export default function PayrollAdminPage() {
         try {
             const { isSuperAdmin, ispId } = await getClientTenantContext(supabase);
 
+            // First get profiles scoped to this ISP — used to double-check employees
+            let profileIds: string[] = [];
+            if (!isSuperAdmin && ispId) {
+                const { data: ispProfiles } = await supabase
+                    .from('profiles')
+                    .select('id')
+                    .eq('isp_id', ispId);
+                profileIds = (ispProfiles || []).map((p: any) => p.id);
+            }
+
             let empQuery = supabase.from('employees').select('*');
             if (!isSuperAdmin && ispId) {
-                empQuery = empQuery.eq('isp_id', ispId);
+                // Filter employees that either have this isp_id OR whose profile belongs to this ISP
+                empQuery = empQuery.or(`isp_id.eq.${ispId}${profileIds.length > 0 ? `,id.in.(${profileIds.join(',')})` : ''}`);
             }
             const { data: employees } = await empQuery;
-            const empIds = (employees || []).map((e: any) => e.id);
+
+            // If not super admin, additionally exclude employees whose profile isp_id doesn't match
+            const filteredEmployees = (!isSuperAdmin && ispId && profileIds.length > 0)
+                ? (employees || []).filter((emp: any) => {
+                    if (emp.isp_id) return String(emp.isp_id) === String(ispId);
+                    return profileIds.includes(emp.id);
+                })
+                : (employees || []);
+
+            const empIds = filteredEmployees.map((e: any) => e.id);
 
             let requests: any[] = [];
             if (empIds.length > 0) {
@@ -56,7 +76,7 @@ export default function PayrollAdminPage() {
                 profileMap = new Map((profiles || []).map((p: any) => [p.id, p]));
             }
 
-            const mappedEmployees = (employees || []).map((emp: any) => ({
+            const mappedEmployees = filteredEmployees.map((emp: any) => ({
                 ...emp,
                 profiles: profileMap.get(emp.id) || null
             }));
