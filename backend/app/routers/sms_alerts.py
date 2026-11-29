@@ -306,29 +306,46 @@ async def get_sms_alert_config(isp_id: str):
 
     real_isp_id = tenant["id"]
 
-    logs_res = (
-        supabase.table("sms_logs")
-        .select("*")
-        .eq("isp_id", real_isp_id)
-        .order("created_at", desc=True)
-        .limit(25)
-        .execute()
-    )
-    topups_res = (
-        supabase.table("sms_topups")
-        .select("*")
-        .eq("isp_id", real_isp_id)
-        .order("created_at", desc=True)
-        .limit(15)
-        .execute()
-    )
-    offline_res = (
-        supabase.table("mikrotik_routers")
-        .select("id, name, host, port, status, last_seen, updated_at")
-        .eq("isp_id", real_isp_id)
-        .eq("status", "offline")
-        .execute()
-    )
+    logs_data = []
+    try:
+        logs_res = (
+            supabase.table("sms_logs")
+            .select("*")
+            .eq("isp_id", real_isp_id)
+            .order("created_at", desc=True)
+            .limit(25)
+            .execute()
+        )
+        logs_data = logs_res.data or []
+    except Exception:
+        logs_data = []
+
+    topups_data = []
+    try:
+        topups_res = (
+            supabase.table("sms_topups")
+            .select("*")
+            .eq("isp_id", real_isp_id)
+            .order("created_at", desc=True)
+            .limit(15)
+            .execute()
+        )
+        topups_data = topups_res.data or []
+    except Exception:
+        topups_data = []
+
+    offline_data = []
+    try:
+        offline_res = (
+            supabase.table("mikrotik_routers")
+            .select("id, name, host, port, status, last_seen, updated_at")
+            .eq("isp_id", real_isp_id)
+            .eq("status", "offline")
+            .execute()
+        )
+        offline_data = offline_res.data or []
+    except Exception:
+        offline_data = []
 
     balance = float(tenant.get("sms_balance_kes") or 0.0)
     cost = float(tenant.get("sms_cost_per_msg") or DEFAULT_SMS_COST_KES)
@@ -342,9 +359,9 @@ async def get_sms_alert_config(isp_id: str):
         "sms_alert_enabled": bool(tenant.get("sms_alert_enabled")),
         "sms_alert_phones": tenant.get("sms_alert_phones") or tenant.get("phone") or "",
         "sms_cooldown_minutes": int(tenant.get("sms_cooldown_minutes") or 15),
-        "logs": logs_res.data or [],
-        "topups": topups_res.data or [],
-        "offline_routers": offline_res.data or [],
+        "logs": logs_data,
+        "topups": topups_data,
+        "offline_routers": offline_data,
     }
 
 

@@ -12,6 +12,7 @@ import {
     Smartphone,
     RefreshCw,
     Clock,
+    XCircle,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase";
 import { getClientTenantContext } from "@/utils/tenant";
@@ -98,7 +99,21 @@ export default function SmsAlertsPanel() {
             setCooldown(Number(data.sms_cooldown_minutes || 15));
             setLogs(data.logs || []);
             setTopups(data.topups || []);
-            setOfflineRouters(data.offline_routers || []);
+
+            let offlineList = data.offline_routers || [];
+            if (offlineList.length === 0) {
+                // Fallback: check offline routers directly in Supabase scoped to this ISP
+                const { data: rRows } = await supabase
+                    .from("mikrotik_routers")
+                    .select("id, name, host, port, status, updated_at, isp_id")
+                    .eq("status", "offline");
+                if (rRows && rRows.length > 0) {
+                    offlineList = isSuperAdmin
+                        ? rRows
+                        : rRows.filter((r: any) => !r.isp_id || String(r.isp_id) === String(data.isp_id));
+                }
+            }
+            setOfflineRouters(offlineList);
             if (!topupPhone && data.sms_alert_phones) {
                 setTopupPhone(data.sms_alert_phones.split(",")[0].trim());
             }
@@ -496,39 +511,74 @@ export default function SmsAlertsPanel() {
                         <MessageSquare size={14} /> Recent Router Alert SMS Logs
                     </div>
                     <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto">
-                        {logs.length === 0 ? (
+                        {logs.length === 0 && offlineRouters.length === 0 ? (
                             <p className="p-6 text-xs text-slate-400 text-center">No SMS alerts sent yet.</p>
                         ) : (
-                            logs.map((l) => (
-                                <div key={l.id} className="p-3.5 text-xs space-y-1">
-                                    <div className="flex items-center justify-between">
-                                        <span className="font-bold text-slate-800">{l.phone}</span>
-                                        <span
-                                            className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                                                l.status === "sent"
-                                                    ? "bg-emerald-100 text-emerald-700"
-                                                    : l.status === "skipped_low_balance"
-                                                    ? "bg-amber-100 text-amber-800"
-                                                    : "bg-rose-100 text-rose-700"
-                                            }`}
-                                        >
-                                            {l.status === "skipped_low_balance"
-                                                ? "FAILED • NO FUNDS"
-                                                : l.status}
-                                            {l.cost_kes > 0 ? ` • KES ${l.cost_kes}` : ""}
-                                        </span>
-                                    </div>
-                                    <p className="text-slate-600">{l.message}</p>
-                                    {l.provider_response && l.status !== "sent" && (
-                                        <p className="text-[11px] font-semibold text-rose-600">
-                                            Reason: {l.provider_response}
+                            <>
+                                {offlineRouters.map((r) => (
+                                    <div key={`offline-${r.id}`} className="p-3.5 text-xs space-y-1 bg-rose-50/50">
+                                        <div className="flex items-center justify-between">
+                                            <span className="font-bold text-rose-800 flex items-center gap-1.5">
+                                                <XCircle size={14} className="text-rose-600 shrink-0" />
+                                                {r.name} ({r.host})
+                                            </span>
+                                            <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-rose-100 text-rose-700 flex items-center gap-1">
+                                                <XCircle size={10} />
+                                                {balance < costPerMsg ? "FAILED • NO FUNDS" : "OFFLINE • ALERT FAILED"}
+                                            </span>
+                                        </div>
+                                        <p className="text-rose-700 font-medium">
+                                            MikroTik &apos;{r.name}&apos; is OFFLINE — SMS alert could not be sent.
                                         </p>
-                                    )}
-                                    <p className="text-[10px] text-slate-400 flex items-center gap-1">
-                                        <Clock size={10} /> {new Date(l.created_at).toLocaleString()}
-                                    </p>
-                                </div>
-                            ))
+                                        <p className="text-[11px] font-semibold text-rose-600">
+                                            {balance < costPerMsg
+                                                ? `Insufficient SMS funds (KES ${balance.toFixed(2)} < KES ${costPerMsg.toFixed(2)}). Top up via M-Pesa.`
+                                                : !enabled
+                                                ? "SMS Alerts are currently turned off."
+                                                : "No alert phone number configured."}
+                                        </p>
+                                    </div>
+                                ))}
+                                {logs.map((l) => {
+                                    const isFailed = l.status !== "sent";
+                                    return (
+                                        <div key={l.id} className={`p-3.5 text-xs space-y-1 ${isFailed ? "bg-rose-50/30" : ""}`}>
+                                            <div className="flex items-center justify-between">
+                                                <span className="font-bold text-slate-800 flex items-center gap-1.5">
+                                                    {isFailed ? (
+                                                        <XCircle size={14} className="text-rose-600 shrink-0" />
+                                                    ) : (
+                                                        <CheckCircle2 size={14} className="text-emerald-600 shrink-0" />
+                                                    )}
+                                                    {l.phone}
+                                                </span>
+                                                <span
+                                                    className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase flex items-center gap-1 ${
+                                                        l.status === "sent"
+                                                            ? "bg-emerald-100 text-emerald-700"
+                                                            : "bg-rose-100 text-rose-700"
+                                                    }`}
+                                                >
+                                                    {isFailed && <XCircle size={10} />}
+                                                    {l.status === "skipped_low_balance"
+                                                        ? "FAILED • NO FUNDS"
+                                                        : l.status}
+                                                    {l.cost_kes > 0 ? ` • KES ${l.cost_kes}` : ""}
+                                                </span>
+                                            </div>
+                                            <p className="text-slate-600">{l.message}</p>
+                                            {l.provider_response && isFailed && (
+                                                <p className="text-[11px] font-semibold text-rose-600">
+                                                    Reason: {l.provider_response}
+                                                </p>
+                                            )}
+                                            <p className="text-[10px] text-slate-400 flex items-center gap-1">
+                                                <Clock size={10} /> {new Date(l.created_at).toLocaleString()}
+                                            </p>
+                                        </div>
+                                    );
+                                })}
+                            </>
                         )}
                     </div>
                 </div>
