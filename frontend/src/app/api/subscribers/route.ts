@@ -151,6 +151,31 @@ export async function PUT(request: Request) {
 
         const supabase = getAdminClient();
 
+        // Check if this is an ISP tenant record first if record_type === 'isp'
+        if (body.record_type === "isp") {
+            const tenantUpdates: Record<string, any> = {};
+            if (full_name !== undefined) tenantUpdates.company_name = full_name;
+            if (phone !== undefined) tenantUpdates.phone = phone;
+            if (plan !== undefined) tenantUpdates.plan_id = plan;
+            if (status !== undefined) tenantUpdates.subscription_status = status.toLowerCase();
+            if (email !== undefined) tenantUpdates.owner_email = email;
+
+            const { data, error } = await supabase
+                .from("isp_tenants")
+                .update(tenantUpdates)
+                .eq("id", id)
+                .select();
+
+            if (error) {
+                return NextResponse.json({ error: error.message }, { status: 500 });
+            }
+            return NextResponse.json({
+                success: true,
+                message: "ISP updated successfully.",
+                subscriber: data?.[0] || null,
+            });
+        }
+
         const updates: Record<string, any> = {};
         if (full_name !== undefined) updates.full_name = full_name;
         if (phone !== undefined) updates.phone = phone;
@@ -202,21 +227,65 @@ export async function DELETE(request: Request) {
 
         const supabase = getAdminClient();
 
-        const { data, error } = await supabase
+        // 1. Handle Hotspot voucher deletion (HS-<id>)
+        if (idParam.startsWith("HS-")) {
+            const voucherId = idParam.replace("HS-", "");
+            const { data, error } = await supabase
+                .from("hotspot_vouchers")
+                .delete()
+                .eq("id", voucherId)
+                .select();
+
+            if (error) {
+                return NextResponse.json({ error: error.message }, { status: 500 });
+            }
+            return NextResponse.json({
+                success: true,
+                message: "Hotspot subscriber deleted permanently.",
+                deleted: data,
+            });
+        }
+
+        // 2. Try deleting from profiles
+        const { data: profileDeleted, error: profileErr } = await supabase
             .from("profiles")
             .delete()
             .eq("id", idParam)
             .select();
 
-        if (error) {
-            console.error("Failed to delete subscriber:", error);
-            return NextResponse.json({ error: error.message }, { status: 500 });
+        if (profileErr) {
+            console.error("Failed to delete subscriber from profiles:", profileErr);
+            return NextResponse.json({ error: profileErr.message }, { status: 500 });
+        }
+
+        if (profileDeleted && profileDeleted.length > 0) {
+            return NextResponse.json({
+                success: true,
+                message: "Subscriber deleted permanently.",
+                deleted: profileDeleted,
+            });
+        }
+
+        // 3. Otherwise delete from isp_tenants (Super Admin ISP deletion)
+        // Clean up dependent records if any foreign keys exist
+        await supabase.from("isp_invoices").delete().eq("isp_id", idParam);
+        await supabase.from("saas_payments").delete().eq("isp_id", idParam);
+
+        const { data: tenantDeleted, error: tenantErr } = await supabase
+            .from("isp_tenants")
+            .delete()
+            .eq("id", idParam)
+            .select();
+
+        if (tenantErr) {
+            console.error("Failed to delete ISP tenant:", tenantErr);
+            return NextResponse.json({ error: tenantErr.message }, { status: 500 });
         }
 
         return NextResponse.json({
             success: true,
-            message: "Subscriber deleted successfully.",
-            deleted: data,
+            message: "ISP deleted permanently.",
+            deleted: tenantDeleted,
         });
     } catch (err: any) {
         console.error("Unhandled error deleting subscriber:", err);
