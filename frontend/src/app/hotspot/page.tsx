@@ -151,7 +151,8 @@ function HotspotPortalContent() {
                     amount: selectedPackage.price,
                     account_reference: `HOTSPOT-${routerId || "MAIN"}`,
                     customer_name: `Hotspot Customer`,
-                    package_id: String(selectedPackage.id)
+                    package_id: String(selectedPackage.id),
+                    router_id: routerId ? Number(routerId) : null
                 }),
             });
 

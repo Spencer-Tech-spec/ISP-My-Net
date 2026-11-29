@@ -33,6 +33,8 @@ class PayHeroCustomerPaymentRequest(BaseModel):
     account_reference: str = "MyNetISP"
     customer_name: Optional[str] = None
     package_id: Optional[str] = None
+    router_id: Optional[int] = None
+    isp_id: Optional[str] = None
 
 class VerifyMpesaCodeRequest(BaseModel):
     mpesa_code: str
@@ -386,6 +388,25 @@ async def payhero_customer_stk(
     Uses the ISP's own configured PayHero channel credentials or platform fallback.
     """
     tenant = ctx.tenant if ctx else {}
+    resolved_isp_id = ctx.isp_id if (ctx and getattr(ctx, "isp_id", None)) else req.isp_id
+
+    # If unauthenticated hotspot customer, resolve ISP from router_id
+    if not tenant and not resolved_isp_id and req.router_id and supabase:
+        try:
+            r_res = supabase.table("mikrotik_routers").select("isp_id").eq("id", req.router_id).limit(1).execute()
+            if r_res.data and r_res.data[0].get("isp_id"):
+                resolved_isp_id = r_res.data[0]["isp_id"]
+        except Exception:
+            pass
+
+    if not tenant and resolved_isp_id and supabase:
+        try:
+            t_res = supabase.table("isp_tenants").select("*").eq("id", resolved_isp_id).limit(1).execute()
+            if t_res.data:
+                tenant = t_res.data[0]
+        except Exception:
+            pass
+
     api_key = tenant.get("payhero_api_key") or os.getenv("PLATFORM_PAYHERO_API_KEY")
     api_secret = tenant.get("payhero_api_secret") or os.getenv("PLATFORM_PAYHERO_API_SECRET", "")
     channel_id = tenant.get("payhero_channel_id") or os.getenv("PLATFORM_PAYHERO_CHANNEL_ID")
@@ -397,12 +418,12 @@ async def payhero_customer_stk(
             detail="PayHero is not configured for this ISP. Please configure PayHero in Settings or use standard M-Pesa."
         )
 
-    isp_ref = ctx.isp_id[:6] if (ctx and getattr(ctx, "isp_id", None)) else "HOTSPOT"
+    isp_ref = str(resolved_isp_id)[:6] if resolved_isp_id else "HOTSPOT"
     ref = f"CUST-{isp_ref}-{int(datetime.utcnow().timestamp())}"
     result = send_payhero_stk(
         amount=req.amount,
         phone=req.phone_number,
-        channel_id=channel_id,
+        channel_id=str(channel_id),
         api_key=api_key,
         api_secret=api_secret,
         reference=ref,
@@ -423,7 +444,7 @@ async def payhero_customer_stk(
                 "merchant_request_id": ref,
                 "status": "PENDING",
                 "result_desc": f"PayHero STK|{acct_ref}",
-                "isp_id": ctx.isp_id if ctx else None
+                "isp_id": resolved_isp_id
             }).execute()
         except Exception as e:
             print(f"Note: Could not log transaction: {e}")
