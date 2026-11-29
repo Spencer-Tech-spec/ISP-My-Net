@@ -14,6 +14,7 @@ import {
     Loader2
 } from "lucide-react";
 import { createClient } from "@/lib/supabase";
+import { getClientTenantContext } from "@/utils/tenant";
 
 export default function SettingsPage() {
     const [activeTab, setActiveTab] = useState("general");
@@ -54,17 +55,19 @@ export default function SettingsPage() {
         const fetchSettings = async () => {
             setLoading(true);
             try {
-                // 1. Fetch from settings table
-                const { data: sData } = await supabase
-                    .from('settings')
-                    .select('*')
-                    .single();
+                const { isSuperAdmin, ispId } = await getClientTenantContext(supabase);
 
-                // 2. Fetch from active isp_tenants
+                // 1. Fetch global settings only for Super Admin
+                const { data: sData } = isSuperAdmin
+                    ? await supabase.from('settings').select('*').single()
+                    : { data: null };
+
+                // 2. Fetch the active ISP tenant record
                 const storedIspId = typeof window !== "undefined" ? localStorage.getItem("impersonate_isp_id") : null;
+                const targetIspId = storedIspId || ispId;
                 let tQuery = supabase.from('isp_tenants').select('*');
-                if (storedIspId) {
-                    tQuery = tQuery.eq('id', storedIspId);
+                if (targetIspId) {
+                    tQuery = tQuery.eq('id', targetIspId);
                 } else {
                     tQuery = tQuery.order('created_at', { ascending: false }).limit(1);
                 }
@@ -74,6 +77,9 @@ export default function SettingsPage() {
                     ...prev,
                     ...(sData || {}),
                     ...(tData ? {
+                        company_name: tData.company_name || prev.company_name,
+                        support_email: tData.owner_email || prev.support_email,
+                        support_phone: tData.phone || prev.support_phone,
                         mpesa_shortcode: tData.mpesa_shortcode || prev.mpesa_shortcode,
                         mpesa_consumer_key: tData.mpesa_consumer_key || prev.mpesa_consumer_key,
                         mpesa_consumer_secret: tData.mpesa_consumer_secret || prev.mpesa_consumer_secret,

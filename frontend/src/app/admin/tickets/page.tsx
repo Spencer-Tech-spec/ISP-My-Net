@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { createClient } from '@/lib/supabase';
+import { getClientTenantContext } from '@/utils/tenant';
 import { 
     Ticket, 
     User, 
@@ -57,6 +58,8 @@ export default function TicketsPage() {
     const fetchData = async () => {
         setLoading(true);
         try {
+            const { isSuperAdmin, ispId } = await getClientTenantContext(supabase);
+
             const { data: ticketData, error } = await supabase
                 .from('support_tickets')
                 .select('*')
@@ -66,14 +69,26 @@ export default function TicketsPage() {
                 console.error("Supabase tickets error:", error);
             }
 
-            // Fetch profile info to map names safely
-            const { data: allProfiles } = await supabase
+            // Fetch profile info scoped to this ISP
+            let profQuery = supabase
                 .from('profiles')
-                .select('id, full_name, address, role');
+                .select('id, full_name, address, role, isp_id');
+            if (!isSuperAdmin && ispId) {
+                profQuery = profQuery.eq('isp_id', ispId);
+            }
+            const { data: allProfiles } = await profQuery;
             
             const profileMap = new Map((allProfiles || []).map((p: any) => [p.id, p]));
 
-            const mappedTickets = (ticketData || []).map((t: any) => ({
+            const scopedTickets = (!isSuperAdmin && ispId)
+                ? (ticketData || []).filter((t: any) =>
+                    (t.isp_id && String(t.isp_id) === String(ispId)) ||
+                    profileMap.has(t.client_id) ||
+                    profileMap.has(t.assigned_employee_id)
+                )
+                : (ticketData || []);
+
+            const mappedTickets = scopedTickets.map((t: any) => ({
                 ...t,
                 profiles: profileMap.get(t.client_id) || null,
                 assigned: profileMap.get(t.assigned_employee_id) || null

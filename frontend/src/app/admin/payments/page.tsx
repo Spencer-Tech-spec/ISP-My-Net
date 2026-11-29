@@ -15,6 +15,7 @@ import {
     Percent
 } from "lucide-react";
 import { createClient } from "@/lib/supabase";
+import { getClientTenantContext } from "@/utils/tenant";
 
 export default function PaymentsPage() {
     const [activeTab, setActiveTab] = useState("all");
@@ -26,10 +27,15 @@ export default function PaymentsPage() {
     const fetchTransactions = async () => {
         setLoading(true);
         try {
-            const { data, error } = await supabase
+            const { isSuperAdmin, ispId } = await getClientTenantContext(supabase);
+            let query = supabase
                 .from('mpesa_transactions')
                 .select('*')
                 .order('created_at', { ascending: false });
+            if (!isSuperAdmin && ispId) {
+                query = query.eq('isp_id', ispId);
+            }
+            const { data, error } = await query;
 
             if (error) {
                 console.error("Error fetching transactions:", error);

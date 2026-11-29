@@ -35,6 +35,7 @@ import {
     Key
 } from "lucide-react";
 import { createClient } from "@/lib/supabase";
+import { getClientTenantContext } from "@/utils/tenant";
 
 export default function NetworkPage() {
     const [activeTab, setActiveTab] = useState<"routers" | "packages" | "vouchers" | "subscribers">("routers");
@@ -150,21 +151,31 @@ export default function NetworkPage() {
     const fetchAllData = async () => {
         setLoading(true);
         try {
+            const { isSuperAdmin, ispId } = await getClientTenantContext(supabase);
+
             // 1. Fetch Routers
             const { data: routerData } = await supabase
                 .from("mikrotik_routers")
                 .select("*")
                 .order("created_at", { ascending: false });
-            setNodes(routerData || []);
+            const scopedRouters = (!isSuperAdmin && ispId)
+                ? (routerData || []).filter((r: any) => r.isp_id && String(r.isp_id) === String(ispId))
+                : (routerData || []);
+            setNodes(scopedRouters);
 
             // 2. Fetch Packages
             const { data: pkgData } = await supabase
                 .from("hotspot_packages")
                 .select("*")
                 .order("price", { ascending: true });
+            const scopedPackages = (!isSuperAdmin && ispId)
+                ? (pkgData || []).filter((p: any) => p.isp_id && String(p.isp_id) === String(ispId))
+                : (pkgData || []);
             
-            if (pkgData && pkgData.length > 0) {
-                setPackages(pkgData);
+            if (scopedPackages.length > 0) {
+                setPackages(scopedPackages);
+            } else if (!isSuperAdmin && ispId) {
+                setPackages([]);
             } else {
                 // Fallback default packages
                 setPackages([
@@ -183,7 +194,10 @@ export default function NetworkPage() {
                 .select("*")
                 .order("created_at", { ascending: false })
                 .limit(100);
-            setVouchers(voucherData || []);
+            const scopedVouchers = (!isSuperAdmin && ispId)
+                ? (voucherData || []).filter((v: any) => v.isp_id && String(v.isp_id) === String(ispId))
+                : (voucherData || []);
+            setVouchers(scopedVouchers);
         } catch (err) {
             console.error("Error loading network data:", err);
         } finally {
