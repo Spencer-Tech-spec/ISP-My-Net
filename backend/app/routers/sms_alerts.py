@@ -53,9 +53,12 @@ class SmsTestRequest(BaseModel):
 # ─── Helpers ───────────────────────────────────────────────────────────────────
 
 def _resolve_tenant(isp_id: str) -> Optional[dict]:
-    """Finds an ISP tenant by id or owner_id."""
+    """Finds an ISP tenant by id, owner_id, or 'auto' (platform default for Super Admin)."""
     if not supabase or not isp_id:
         return None
+    if isp_id == "auto":
+        res_any = supabase.table("isp_tenants").select("*").order("created_at", desc=False).limit(1).execute()
+        return res_any.data[0] if res_any.data else None
     res = supabase.table("isp_tenants").select("*").eq("id", isp_id).limit(1).execute()
     if res.data:
         return res.data[0]
@@ -121,12 +124,21 @@ def _get_payhero_auth_header() -> Optional[str]:
 
 
 def _dispatch_router_sms(tenant: dict, router_row: dict, message: str) -> int:
-    """Sends alert SMS to all configured phones for a tenant if balance suffices. Returns count sent."""
+    """Sends alert SMS to all configured phones for a tenant if balance suffices. Always logs failed/low-balance attempts."""
     balance = float(tenant.get("sms_balance_kes") or 0.0)
     cost = float(tenant.get("sms_cost_per_msg") or DEFAULT_SMS_COST_KES)
     phones = _parse_phones(tenant.get("sms_alert_phones") or "", tenant.get("phone"))
 
     if not phones:
+        supabase.table("sms_logs").insert({
+            "isp_id": tenant["id"],
+            "router_id": router_row.get("id"),
+            "phone": "No Phone Configured",
+            "message": message,
+            "cost_kes": 0.0,
+            "status": "failed",
+            "provider_response": "No alert phone number configured in SMS Alerts settings.",
+        }).execute()
         return 0
 
     sent_count = 0
@@ -139,7 +151,7 @@ def _dispatch_router_sms(tenant: dict, router_row: dict, message: str) -> int:
                 "message": message,
                 "cost_kes": 0.0,
                 "status": "skipped_low_balance",
-                "provider_response": f"Insufficient SMS balance (KES {balance:.2f} < KES {cost:.2f})",
+                "provider_response": f"Failed: Insufficient SMS funds (KES {balance:.2f} < KES {cost:.2f}). Top up via M-Pesa.",
             }).execute()
             continue
 
@@ -223,7 +235,7 @@ def run_router_health_check_and_alert() -> dict:
         isp_id = r.get("isp_id")
         tenant = tenants_by_id.get(isp_id) if isp_id else None
 
-        if tenant and tenant.get("sms_alert_enabled"):
+        if tenant:
             cooldown_mins = int(tenant.get("sms_cooldown_minutes") or 15)
             last_alert_raw = r.get("last_alert_sent_at")
             cooldown_elapsed = True
@@ -247,13 +259,23 @@ def run_router_health_check_and_alert() -> dict:
                     f"[{company} ALERT] MikroTik '{router_name}' ({host}) is OFFLINE! "
                     f"Detected at {time_str}. Please check power/fiber link."
                 )
-                sent = _dispatch_router_sms(tenant, r, msg)
-                alerts_sent += sent
-                if sent > 0:
-                    update_payload["last_alert_sent_at"] = now_iso
+                if tenant.get("sms_alert_enabled"):
+                    sent = _dispatch_router_sms(tenant, r, msg)
+                    alerts_sent += sent
+                else:
+                    supabase.table("sms_logs").insert({
+                        "isp_id": tenant["id"],
+                        "router_id": r.get("id"),
+                        "phone": (tenant.get("sms_alert_phones") or tenant.get("phone") or "Alerts Disabled"),
+                        "message": msg,
+                        "cost_kes": 0.0,
+                        "status": "failed",
+                        "provider_response": "Router went OFFLINE, but SMS Alerts are disabled or wallet is empty.",
+                    }).execute()
+                update_payload["last_alert_sent_at"] = now_iso
 
             # Case 2: Router came back online after being offline
-            elif is_online and prev_status == "offline":
+            elif is_online and prev_status == "offline" and tenant.get("sms_alert_enabled"):
                 msg = (
                     f"[{company} RECOVERY] MikroTik '{router_name}' ({host}) is back ONLINE at {time_str}."
                 )
@@ -300,6 +322,13 @@ async def get_sms_alert_config(isp_id: str):
         .limit(15)
         .execute()
     )
+    offline_res = (
+        supabase.table("mikrotik_routers")
+        .select("id, name, host, port, status, last_seen, updated_at")
+        .eq("isp_id", real_isp_id)
+        .eq("status", "offline")
+        .execute()
+    )
 
     balance = float(tenant.get("sms_balance_kes") or 0.0)
     cost = float(tenant.get("sms_cost_per_msg") or DEFAULT_SMS_COST_KES)
@@ -315,6 +344,7 @@ async def get_sms_alert_config(isp_id: str):
         "sms_cooldown_minutes": int(tenant.get("sms_cooldown_minutes") or 15),
         "logs": logs_res.data or [],
         "topups": topups_res.data or [],
+        "offline_routers": offline_res.data or [],
     }
 
 
