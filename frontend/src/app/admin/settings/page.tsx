@@ -15,9 +15,17 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase";
 import { getClientTenantContext } from "@/utils/tenant";
+import SmsAlertsPanel from "@/components/SmsAlertsPanel";
 
 export default function SettingsPage() {
     const [activeTab, setActiveTab] = useState("general");
+
+    useEffect(() => {
+        if (typeof window !== "undefined") {
+            const tabParam = new URLSearchParams(window.location.search).get("tab");
+            if (tabParam) setActiveTab(tabParam);
+        }
+    }, []);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [settings, setSettings] = useState({
@@ -148,7 +156,7 @@ export default function SettingsPage() {
         { id: "general", label: "General", icon: <Building size={18} /> },
         { id: "payments", label: "Payments (M-Pesa)", icon: <Database size={18} /> },
         { id: "hardware", label: "Hardware (Router/OLT)", icon: <Router size={18} /> },
-        { id: "notifications", label: "Notifications", icon: <Bell size={18} /> },
+        { id: "notifications", label: "SMS Alerts & Wallet", icon: <Bell size={18} /> },
         { id: "security", label: "Security", icon: <Shield size={18} /> },
     ];
 
@@ -496,28 +504,7 @@ export default function SettingsPage() {
                             </div>
                         )}
 
-                        {activeTab === "notifications" && (
-                            <div className="space-y-6 animate-in slide-in-from-right-2 duration-300">
-                                <h3 className="text-lg font-black text-slate-800 border-b border-slate-50 pb-4">Notification Settings</h3>
-                                <div className="space-y-4">
-                                    {[
-                                        { title: "Email Alerts", desc: "Receive system alerts via email." },
-                                        { title: "SMS Notifications", desc: "Send payment reminders to customers." },
-                                        { title: "Financial Reports", desc: "Weekly revenue summaries." }
-                                    ].map((item, id) => (
-                                        <div key={id} className="flex items-center justify-between p-4 bg-slate-50 rounded-2xl border border-slate-100">
-                                            <div>
-                                                <p className="font-bold text-slate-800">{item.title}</p>
-                                                <p className="text-xs text-slate-500 font-medium">{item.desc}</p>
-                                            </div>
-                                            <div className="w-12 h-6 bg-blue-600 rounded-full relative cursor-pointer">
-                                                <div className="absolute right-1 top-1 w-4 h-4 bg-white rounded-full"></div>
-                                            </div>
-                                        </div>
-                                    ))}
-                                </div>
-                            </div>
-                        )}
+                        {activeTab === "notifications" && <SmsAlertsPanel />}
 
                         {activeTab === "security" && (
                             <div className="space-y-6 animate-in slide-in-from-right-2 duration-300">

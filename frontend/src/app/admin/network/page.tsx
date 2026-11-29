@@ -32,8 +32,10 @@ import {
     ToggleLeft,
     ToggleRight,
     Power,
-    Key
+    Key,
+    Bell
 } from "lucide-react";
+import Link from "next/link";
 import { createClient } from "@/lib/supabase";
 import { getClientTenantContext } from "@/utils/tenant";
 
@@ -706,6 +708,13 @@ export default function NetworkPage() {
                     >
                         <RefreshCw size={18} className={loading ? "animate-spin" : ""} />
                     </button>
+                    <Link
+                        href="/admin/settings?tab=notifications"
+                        className="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-3.5 sm:px-4 py-2.5 bg-slate-900 text-white rounded-xl font-bold text-xs sm:text-sm hover:bg-slate-800 transition-all shadow-md whitespace-nowrap"
+                    >
+                        <Bell size={16} />
+                        Offline SMS Alerts
+                    </Link>
                     <button
                         onClick={() => {
                             setFreeVoucherResult(null);

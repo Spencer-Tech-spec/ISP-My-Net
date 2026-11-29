@@ -1,6 +1,8 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from contextlib import asynccontextmanager
 from dotenv import load_dotenv
+import asyncio
 import os
 
 # Load environment variables
@@ -8,9 +10,30 @@ load_dotenv(override=True)
 
 # Import routers
 from app.routers import mikrotik, smartolt, mpesa, ai_assistant, employees, payroll, tickets
-from app.routers import saas_auth, subscriptions, payhero, inventory, platform_admin
+from app.routers import saas_auth, subscriptions, payhero, inventory, platform_admin, sms_alerts
 
-app = FastAPI(title="My Net ISP Backend")
+
+async def _router_monitor_loop():
+    """Background loop checking MikroTik reachability every 60s for offline SMS alerts."""
+    await asyncio.sleep(10)
+    while True:
+        try:
+            await asyncio.to_thread(sms_alerts.run_router_health_check_and_alert)
+        except Exception as e:
+            print(f"[Router Monitor] Error: {e}")
+        await asyncio.sleep(60)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    monitor_task = asyncio.create_task(_router_monitor_loop())
+    try:
+        yield
+    finally:
+        monitor_task.cancel()
+
+
+app = FastAPI(title="My Net ISP Backend", lifespan=lifespan)
 
 # CORS configuration
 origins = [
@@ -45,6 +68,7 @@ routers_to_mount = [
     payhero.router,
     inventory.router,
     platform_admin.router,
+    sms_alerts.router,
 ]
 
 for r in routers_to_mount:
