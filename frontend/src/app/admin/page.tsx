@@ -27,6 +27,7 @@ import {
     Sliders
 } from "lucide-react";
 import { createClient } from "@/lib/supabase";
+import { getClientTenantContext } from "@/utils/tenant";
 
 export default function AdminDashboard() {
     const [liveTransactions, setLiveTransactions] = useState<any[]>([]);
@@ -50,10 +51,7 @@ export default function AdminDashboard() {
     const fetchDashboardData = async () => {
         setIsRefreshing(true);
         try {
-            const { data: userData } = await supabase.auth.getUser().catch(() => ({ data: { user: null } }));
-            const email = userData?.user?.email || "";
-            const isSuperAdmin = ["muneneoscar599@gmail.com", "lordcommander334@gmail.com"].includes(email);
-            const ispId = userData?.user?.user_metadata?.isp_id;
+            const { isSuperAdmin, ispId } = await getClientTenantContext(supabase);
 
             // 1. Fetch subscriber count scoped to ISP
             let profQuery = supabase.from("profiles").select("*", { count: "exact", head: true });

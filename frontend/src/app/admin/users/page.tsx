@@ -19,6 +19,7 @@ import {
     User
 } from "lucide-react";
 import { createClient } from "@/lib/supabase";
+import { getClientTenantContext } from "@/utils/tenant";
 
 interface Subscriber {
     id: string;
@@ -67,16 +68,12 @@ export default function SubscribersPage() {
         setErrorMsg(null);
         try {
             const supabase = createClient();
-            const { data: userData } = await supabase.auth.getUser().catch(() => ({ data: { user: null } }));
-            const email = userData?.user?.email || "";
-            const superAdminEmails = ["muneneoscar599@gmail.com", "lordcommander334@gmail.com"];
-            const superAdminFlag = superAdminEmails.includes(email);
+            const { isSuperAdmin: superAdminFlag, ispId } = await getClientTenantContext(supabase);
             setIsSuperAdmin(superAdminFlag);
 
-            const ispId = userData?.user?.user_metadata?.isp_id || "";
             const queryUrl = superAdminFlag
                 ? "/api/subscribers?mode=superadmin"
-                : `/api/subscribers${ispId ? `?isp_id=${encodeURIComponent(ispId)}` : ""}`;
+                : `/api/subscribers?isp_id=${encodeURIComponent(ispId || "")}`;
 
             const res = await fetch(queryUrl);
             const json = await res.json();
@@ -125,12 +122,11 @@ export default function SubscribersPage() {
         setIsAdding(true);
         try {
             const supabase = createClient();
-            const { data: userData } = await supabase.auth.getUser().catch(() => ({ data: { user: null } }));
-            const ispId = userData?.user?.user_metadata?.isp_id || undefined;
+            const { ispId } = await getClientTenantContext(supabase);
             const res = await fetch("/api/subscribers", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ ...newSub, isp_id: ispId }),
+                body: JSON.stringify({ ...newSub, isp_id: ispId || undefined }),
             });
 
             const json = await res.json();

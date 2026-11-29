@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { createClient } from '@/lib/supabase';
+import { getClientTenantContext } from '@/utils/tenant';
 import { UserPlus, Mail, Lock, User, DollarSign, Trash2, Shield, Loader2, CheckCircle, X } from 'lucide-react';
 
 interface Employee {
@@ -46,10 +47,7 @@ export default function AdminEmployeesPage() {
   const fetchEmployees = async () => {
     setLoading(true);
     try {
-      const { data: userData } = await supabase.auth.getUser().catch(() => ({ data: { user: null } }));
-      const email = userData?.user?.email || "";
-      const isSuperAdmin = ["muneneoscar599@gmail.com", "lordcommander334@gmail.com"].includes(email);
-      const ispId = userData?.user?.user_metadata?.isp_id;
+      const { isSuperAdmin, ispId } = await getClientTenantContext(supabase);
 
       // Fetch employees scoped to this ISP
       let empQuery = supabase

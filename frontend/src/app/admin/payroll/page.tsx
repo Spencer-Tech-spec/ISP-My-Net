@@ -14,6 +14,7 @@ import {
     Building
 } from "lucide-react";
 import { createClient } from "@/lib/supabase";
+import { getClientTenantContext } from "@/utils/tenant";
 
 export default function PayrollAdminPage() {
     const [data, setData] = useState<any>(null);
@@ -29,10 +30,7 @@ export default function PayrollAdminPage() {
     const fetchData = async () => {
         setLoading(true);
         try {
-            const { data: userData } = await supabase.auth.getUser().catch(() => ({ data: { user: null } }));
-            const email = userData?.user?.email || "";
-            const isSuperAdmin = ["muneneoscar599@gmail.com", "lordcommander334@gmail.com"].includes(email);
-            const ispId = userData?.user?.user_metadata?.isp_id;
+            const { isSuperAdmin, ispId } = await getClientTenantContext(supabase);
 
             let empQuery = supabase.from('employees').select('*');
             if (!isSuperAdmin && ispId) {
