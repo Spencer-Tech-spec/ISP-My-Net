@@ -18,6 +18,7 @@ import {
     CreditCard,
     User
 } from "lucide-react";
+import { createClient } from "@/lib/supabase";
 
 interface Subscriber {
     id: string;
@@ -58,13 +59,26 @@ export default function SubscribersPage() {
     const [isAdding, setIsAdding] = useState(false);
     const [addError, setAddError] = useState<string | null>(null);
     const [successMsg, setSuccessMsg] = useState<string | null>(null);
+    const [isSuperAdmin, setIsSuperAdmin] = useState(false);
 
     // Fetch via server route (bypasses RLS)
     const fetchUsers = useCallback(async () => {
         setLoading(true);
         setErrorMsg(null);
         try {
-            const res = await fetch("/api/subscribers");
+            const supabase = createClient();
+            const { data: userData } = await supabase.auth.getUser().catch(() => ({ data: { user: null } }));
+            const email = userData?.user?.email || "";
+            const superAdminEmails = ["muneneoscar599@gmail.com", "lordcommander334@gmail.com"];
+            const superAdminFlag = superAdminEmails.includes(email);
+            setIsSuperAdmin(superAdminFlag);
+
+            const ispId = userData?.user?.user_metadata?.isp_id || "";
+            const queryUrl = superAdminFlag
+                ? "/api/subscribers?mode=superadmin"
+                : `/api/subscribers${ispId ? `?isp_id=${encodeURIComponent(ispId)}` : ""}`;
+
+            const res = await fetch(queryUrl);
             const json = await res.json();
 
             if (!res.ok) {
@@ -254,8 +268,14 @@ export default function SubscribersPage() {
 
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                 <div>
-                    <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">Subscriber Management</h2>
-                    <p className="text-slate-500 text-sm">Monitor and edit subscriber details and connectivity status.</p>
+                    <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">
+                        {isSuperAdmin ? "Registered ISPs" : "Subscriber Management"}
+                    </h2>
+                    <p className="text-slate-500 text-sm">
+                        {isSuperAdmin
+                            ? "All ISPs registered to use your platform."
+                            : "Monitor and manage users connected to your network."}
+                    </p>
                 </div>
                 <button
                     id="btn-add-subscriber"

@@ -15,11 +15,40 @@ function getAdminClient() {
     });
 }
 
-// GET — List all subscribers
-export async function GET() {
+// GET — List registered ISPs (for Super Admin) or end-user subscribers (for ISP Owners)
+export async function GET(request: Request) {
     try {
+        const { searchParams } = new URL(request.url);
+        const mode = searchParams.get("mode");
+        const ispId = searchParams.get("isp_id");
         const supabase = getAdminClient();
-        const { data, error } = await supabase
+
+        if (mode === "superadmin") {
+            const { data: tenants, error } = await supabase
+                .from("isp_tenants")
+                .select("*")
+                .order("created_at", { ascending: false });
+
+            if (error) {
+                return NextResponse.json({ error: error.message }, { status: 500 });
+            }
+
+            const mappedIsps = (tenants || []).map((t: any) => ({
+                id: t.id,
+                full_name: t.company_name || t.owner_name || "Unnamed ISP",
+                email: t.owner_email || "N/A",
+                phone: t.phone || "N/A",
+                plan: t.plan_id || "revenue_share_3",
+                status: t.subscription_status || "active",
+                created_at: t.created_at,
+                record_type: "isp",
+                is_frozen: t.is_frozen || false,
+            }));
+
+            return NextResponse.json({ subscribers: mappedIsps, mode: "superadmin" });
+        }
+
+        const { data: profilesData, error } = await supabase
             .from("profiles")
             .select("*")
             .order("created_at", { ascending: false });
@@ -27,7 +56,34 @@ export async function GET() {
         if (error) {
             return NextResponse.json({ error: error.message }, { status: 500 });
         }
-        return NextResponse.json({ subscribers: data || [] });
+
+        // Filter profiles by isp_id if the column exists on records and ispId is provided
+        const filteredProfiles = (profilesData || [])
+            .filter((p: any) => !ispId || !p.isp_id || String(p.isp_id) === String(ispId))
+            .map((p: any) => ({ ...p, record_type: "pppoe" }));
+
+        // Also include paid hotspot users using the ISP's system
+        const { data: vouchersData } = await supabase
+            .from("hotspot_vouchers")
+            .select("id, code, phone_number, package_name, status, price, created_at, expires_at")
+            .order("created_at", { ascending: false })
+            .limit(100);
+
+        const hotspotUsers = (vouchersData || []).map((v: any) => ({
+            id: `HS-${v.id}`,
+            full_name: `Hotspot User (${v.code})`,
+            email: v.code,
+            phone: v.phone_number || "N/A",
+            plan: v.package_name || "Hotspot Pass",
+            status: v.status === "expired" ? "Expired" : "Active",
+            created_at: v.created_at,
+            record_type: "hotspot",
+        }));
+
+        return NextResponse.json({
+            subscribers: [...filteredProfiles, ...hotspotUsers],
+            mode: "isp",
+        });
     } catch (err: any) {
         return NextResponse.json({ error: err.message || "Internal server error" }, { status: 500 });
     }

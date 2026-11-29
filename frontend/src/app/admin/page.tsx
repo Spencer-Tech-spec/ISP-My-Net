@@ -55,61 +55,90 @@ export default function AdminDashboard() {
                 .from("profiles")
                 .select("*", { count: "exact", head: true });
 
-            // 2. Fetch real completed payments from mpesa_transactions
+            // 2. Fetch real completed payments from mpesa_transactions (valid columns only)
             const { data: payments } = await supabase
                 .from("mpesa_transactions")
-                .select("amount, status, created_at, gateway, plan_name")
+                .select("id, phone_number, amount, status, result_desc, mpesa_receipt_number, created_at")
                 .ilike("status", "completed");
 
-            // 3. Fetch real recent transactions
+            // 3. Fetch real recent transactions & hotspot vouchers
             const { data: recentTxs } = await supabase
                 .from("mpesa_transactions")
                 .select("*")
                 .order("created_at", { ascending: false })
                 .limit(6);
 
+            const { data: vouchers } = await supabase
+                .from("hotspot_vouchers")
+                .select("id, price, status, expires_at");
+
             const totalRevenue =
                 (payments as any[])?.reduce((acc: number, curr: any) => acc + (Number(curr.amount) || 0), 0) || 0;
 
-            const pppoeSum = (payments as any[])?.reduce((acc: number, curr: any) => {
-                const isHotspot = (curr.plan_name || "").toLowerCase().includes("hotspot") || (curr.plan_name || "").toLowerCase().includes("voucher");
-                return isHotspot ? acc : acc + (Number(curr.amount) || 0);
-            }, 0) || 0;
-
-            const hotspotSum = (payments as any[])?.reduce((acc: number, curr: any) => {
-                const isHotspot = (curr.plan_name || "").toLowerCase().includes("hotspot") || (curr.plan_name || "").toLowerCase().includes("voucher");
+            const hotspotFromTx = (payments as any[])?.reduce((acc: number, curr: any) => {
+                const isHotspot = (curr.result_desc || "").toUpperCase().includes("HOTSPOT") || (curr.result_desc || "").toUpperCase().includes("PAYHERO");
                 return isHotspot ? acc + (Number(curr.amount) || 0) : acc;
             }, 0) || 0;
 
+            const hotspotFromVouchers = (vouchers as any[])?.reduce((acc: number, v: any) => acc + (Number(v.price) || 0), 0) || 0;
+            const hotspotSum = Math.max(hotspotFromTx, hotspotFromVouchers);
+            const pppoeSum = Math.max(0, totalRevenue - hotspotFromTx);
+
+            const now = new Date();
+            const activeVoucherCount = (vouchers as any[])?.filter((v: any) => {
+                if (!["active", "rescued"].includes(String(v.status || "").toLowerCase())) return false;
+                return !v.expires_at || new Date(v.expires_at) > now;
+            }).length || 0;
+
             setLiveStats({
                 totalUsers: userCount || 0,
-                revenue: totalRevenue,
+                revenue: Math.max(totalRevenue, hotspotFromVouchers),
                 pppoeRev: pppoeSum,
                 hotspotRev: hotspotSum,
-                active: userCount || 0,
+                active: activeVoucherCount || (userCount || 0),
                 pending: 0
             });
 
             setLiveTransactions(recentTxs || []);
 
-            // 4. Check if tenant has linked MikroTik settings
-            try {
-                const token = typeof window !== "undefined" ? localStorage.getItem("isp_token") || "" : "";
-                const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8000";
-                const res = await fetch(`${backendUrl}/saas/my-tenant`, {
-                    headers: { Authorization: `Bearer ${token}` }
+            // 4. Check linked MikroTik routers directly from Supabase, or fallback to tenant config
+            const { data: routersList } = await supabase
+                .from("mikrotik_routers")
+                .select("id, name, host, status")
+                .order("id", { ascending: true })
+                .limit(1);
+
+            if (routersList && routersList.length > 0) {
+                const r = routersList[0];
+                setRouterConfig({
+                    isConfigured: true,
+                    host: r.host || "Configured",
+                    name: r.name || "MikroTik Gateway"
                 });
-                if (res.ok) {
-                    const data = await res.json();
-                    if (data?.tenant?.mikrotik_host) {
-                        setRouterConfig({
-                            isConfigured: true,
-                            host: data.tenant.mikrotik_host,
-                            name: data.tenant.company_name ? `${data.tenant.company_name} Gateway` : "MikroTik Gateway"
-                        });
+            } else {
+                try {
+                    const token = typeof window !== "undefined" ? localStorage.getItem("isp_token") || "" : "";
+                    const backendUrl =
+                        typeof window !== "undefined" &&
+                        window.location.hostname !== "localhost" &&
+                        window.location.hostname !== "127.0.0.1"
+                            ? "/backend-api"
+                            : process.env.NEXT_PUBLIC_BACKEND_URL || process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+                    const res = await fetch(`${backendUrl}/saas/my-tenant`, {
+                        headers: { Authorization: `Bearer ${token}` }
+                    });
+                    if (res.ok) {
+                        const data = await res.json();
+                        if (data?.tenant?.mikrotik_host) {
+                            setRouterConfig({
+                                isConfigured: true,
+                                host: data.tenant.mikrotik_host,
+                                name: data.tenant.company_name ? `${data.tenant.company_name} Gateway` : "MikroTik Gateway"
+                            });
+                        }
                     }
-                }
-            } catch (_) {}
+                } catch (_) {}
+            }
         } catch (e) {
             console.error("Dashboard stats fetch error:", e);
         } finally {

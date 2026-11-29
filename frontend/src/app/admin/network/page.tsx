@@ -31,7 +31,8 @@ import {
     Pencil,
     ToggleLeft,
     ToggleRight,
-    Power
+    Power,
+    Key
 } from "lucide-react";
 import { createClient } from "@/lib/supabase";
 
@@ -86,6 +87,18 @@ export default function NetworkPage() {
     });
     const [rescueResult, setRescueResult] = useState<any | null>(null);
     const [isRescuing, setIsRescuing] = useState(false);
+
+    // Free / VIP Voucher (e.g. Landlord) Form State
+    const [showFreeVoucherModal, setShowFreeVoucherModal] = useState(false);
+    const [freeVoucherForm, setFreeVoucherForm] = useState({
+        recipient: "Landlord",
+        phone_number: "",
+        router_id: "",
+        duration_minutes: 43200, // 30 Days default
+        speed_limit: "10M/10M",
+    });
+    const [freeVoucherResult, setFreeVoucherResult] = useState<any | null>(null);
+    const [isGeneratingFree, setIsGeneratingFree] = useState(false);
 
     // New Package Form State
     const [newPackage, setNewPackage] = useState({
@@ -585,6 +598,47 @@ export default function NetworkPage() {
         }
     };
 
+    const handleGenerateFreeVoucher = async (e: React.FormEvent) => {
+        e.preventDefault();
+        setIsGeneratingFree(true);
+        setFreeVoucherResult(null);
+
+        try {
+            const label = freeVoucherForm.recipient.trim() || "VIP";
+            const phone = freeVoucherForm.phone_number.trim() || "FREE-VIP";
+            const randomPart = Math.random().toString(36).substring(2, 6).toUpperCase() + "-" + Math.random().toString(36).substring(2, 6).toUpperCase();
+            const code = `FREE-${randomPart}`;
+            const now = new Date();
+            const expiresAt = new Date(now.getTime() + Number(freeVoucherForm.duration_minutes) * 60000).toISOString();
+
+            const payload = {
+                code,
+                router_id: freeVoucherForm.router_id ? Number(freeVoucherForm.router_id) : null,
+                package_name: `Free VIP (${label})`,
+                price: 0,
+                phone_number: phone,
+                mpesa_receipt: code,
+                status: "active",
+                duration_minutes: Number(freeVoucherForm.duration_minutes),
+                speed_limit: freeVoucherForm.speed_limit || "10M/10M",
+                allocated_by: "admin",
+                notes: `Complimentary free access for ${label}`,
+                used_at: now.toISOString(),
+                expires_at: expiresAt,
+            };
+
+            const { data, error } = await supabase.from("hotspot_vouchers").insert([payload]).select().single();
+            if (error) throw new Error(error.message);
+
+            setFreeVoucherResult({ voucher: data || payload });
+            fetchAllData();
+        } catch (err: any) {
+            alert("Failed to generate free voucher: " + err.message);
+        } finally {
+            setIsGeneratingFree(false);
+        }
+    };
+
     const filteredVouchers = vouchers.filter(v => {
         const matchesPhone = searchPhone ? v.phone_number?.includes(searchPhone) || v.code?.toLowerCase().includes(searchPhone.toLowerCase()) : true;
         const matchesRouter = selectedRouterFilter === "all" ? true : String(v.router_id) === selectedRouterFilter;
@@ -637,6 +691,16 @@ export default function NetworkPage() {
                         title="Refresh All Data"
                     >
                         <RefreshCw size={18} className={loading ? "animate-spin" : ""} />
+                    </button>
+                    <button
+                        onClick={() => {
+                            setFreeVoucherResult(null);
+                            setShowFreeVoucherModal(true);
+                        }}
+                        className="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-3.5 sm:px-4 py-2.5 bg-emerald-600 text-white rounded-xl font-bold text-xs sm:text-sm hover:bg-emerald-700 transition-all shadow-md shadow-emerald-600/20 whitespace-nowrap"
+                    >
+                        <Key size={16} />
+                        Free / VIP Voucher
                     </button>
                     <button
                         onClick={() => {
@@ -1596,6 +1660,167 @@ export default function NetworkPage() {
                                 </button>
                             </div>
                         </form>
+                    </div>
+                </div>
+            )}
+
+            {/* MODAL 2B: GENERATE FREE / VIP VOUCHER (LANDLORD) */}
+            {showFreeVoucherModal && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
+                    <div className="bg-white rounded-3xl shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
+                        <div className="bg-emerald-600 text-white px-6 py-4 flex items-center justify-between shrink-0">
+                            <div className="flex items-center gap-2">
+                                <Key size={22} className="text-emerald-200" />
+                                <div>
+                                    <h3 className="font-black text-lg leading-tight">Generate Free / VIP Voucher</h3>
+                                    <p className="text-xs text-emerald-100 font-medium">Create a complimentary pass (e.g. for Landlord or Staff) — KES 0</p>
+                                </div>
+                            </div>
+                            <button onClick={() => setShowFreeVoucherModal(false)} className="p-1.5 hover:bg-emerald-700 rounded-xl text-white transition-all">
+                                <X size={20} />
+                            </button>
+                        </div>
+
+                        {!freeVoucherResult ? (
+                            <form onSubmit={handleGenerateFreeVoucher} className="p-6 space-y-4 overflow-y-auto">
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5">
+                                        Recipient Name / Label *
+                                    </label>
+                                    <input
+                                        type="text"
+                                        required
+                                        placeholder="e.g. Landlord, Caretaker, VIP Guest"
+                                        className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                                        value={freeVoucherForm.recipient}
+                                        onChange={(e) => setFreeVoucherForm({ ...freeVoucherForm, recipient: e.target.value })}
+                                    />
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-4">
+                                    <div>
+                                        <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5">
+                                            Free Duration *
+                                        </label>
+                                        <select
+                                            className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                                            value={freeVoucherForm.duration_minutes}
+                                            onChange={(e) => setFreeVoucherForm({ ...freeVoucherForm, duration_minutes: Number(e.target.value) })}
+                                        >
+                                            <option value={1440}>24 Hours (1 Day)</option>
+                                            <option value={10080}>7 Days (1 Week)</option>
+                                            <option value={43200}>30 Days (1 Month)</option>
+                                            <option value={129600}>90 Days (3 Months)</option>
+                                            <option value={525600}>365 Days (1 Year)</option>
+                                        </select>
+                                    </div>
+
+                                    <div>
+                                        <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5">
+                                            Speed Limit
+                                        </label>
+                                        <select
+                                            className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                                            value={freeVoucherForm.speed_limit}
+                                            onChange={(e) => setFreeVoucherForm({ ...freeVoucherForm, speed_limit: e.target.value })}
+                                        >
+                                            <option value="5M/5M">5M/5M</option>
+                                            <option value="10M/10M">10M/10M</option>
+                                            <option value="20M/20M">20M/20M</option>
+                                            <option value="50M/50M">50M/50M</option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-4">
+                                    <div>
+                                        <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5">
+                                            Target Router
+                                        </label>
+                                        <select
+                                            className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                                            value={freeVoucherForm.router_id}
+                                            onChange={(e) => setFreeVoucherForm({ ...freeVoucherForm, router_id: e.target.value })}
+                                        >
+                                            <option value="">Global / Any Router</option>
+                                            {nodes.map((node) => (
+                                                <option key={node.id} value={String(node.id)}>
+                                                    {node.name}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+
+                                    <div>
+                                        <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5">
+                                            Phone (Optional)
+                                        </label>
+                                        <input
+                                            type="text"
+                                            placeholder="e.g. 0712345678"
+                                            className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                                            value={freeVoucherForm.phone_number}
+                                            onChange={(e) => setFreeVoucherForm({ ...freeVoucherForm, phone_number: e.target.value })}
+                                        />
+                                    </div>
+                                </div>
+
+                                <div className="pt-4 flex gap-3">
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowFreeVoucherModal(false)}
+                                        className="flex-1 px-4 py-2.5 border border-slate-200 rounded-xl text-sm font-bold text-slate-600 hover:bg-slate-50 transition-all"
+                                    >
+                                        Cancel
+                                    </button>
+                                    <button
+                                        type="submit"
+                                        disabled={isGeneratingFree}
+                                        className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-bold transition-all shadow-lg shadow-emerald-600/20 disabled:opacity-50"
+                                    >
+                                        {isGeneratingFree ? <Loader2 size={18} className="animate-spin" /> : <Key size={18} />}
+                                        Generate Free Voucher
+                                    </button>
+                                </div>
+                            </form>
+                        ) : (
+                            <div className="p-6 text-center space-y-5">
+                                <div className="w-16 h-16 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto">
+                                    <Check size={32} />
+                                </div>
+                                <div>
+                                    <h4 className="text-xl font-black text-slate-900">Free Voucher Ready!</h4>
+                                    <p className="text-sm text-slate-500 mt-1">
+                                        Give this code to <strong>{freeVoucherForm.recipient}</strong> to enter in the <strong>M-Pesa Code</strong> tab on the hotspot portal.
+                                    </p>
+                                </div>
+
+                                <div className="p-4 bg-slate-900 text-white rounded-2xl border border-slate-800">
+                                    <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400 block mb-1">
+                                        FREE VIP ACCESS CODE
+                                    </span>
+                                    <div className="text-2xl font-mono font-black tracking-widest text-emerald-400">
+                                        {freeVoucherResult.voucher?.code}
+                                    </div>
+                                </div>
+
+                                <div className="flex gap-3">
+                                    <button
+                                        onClick={() => handleCopy(freeVoucherResult.voucher?.code || "", "free-code")}
+                                        className="flex-1 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold text-sm flex items-center justify-center gap-2"
+                                    >
+                                        {copiedLink === "free-code" ? <Check size={16} /> : <Copy size={16} />}
+                                        {copiedLink === "free-code" ? "Copied!" : "Copy Code"}
+                                    </button>
+                                    <button
+                                        onClick={() => setShowFreeVoucherModal(false)}
+                                        className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-sm"
+                                    >
+                                        Done
+                                    </button>
+                                </div>
+                            </div>
+                        )}
                     </div>
                 </div>
             )}
