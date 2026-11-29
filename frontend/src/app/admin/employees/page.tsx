@@ -46,11 +46,20 @@ export default function AdminEmployeesPage() {
   const fetchEmployees = async () => {
     setLoading(true);
     try {
-      // Fetch employees
-      const { data: empData, error: empError } = await supabase
+      const { data: userData } = await supabase.auth.getUser().catch(() => ({ data: { user: null } }));
+      const email = userData?.user?.email || "";
+      const isSuperAdmin = ["muneneoscar599@gmail.com", "lordcommander334@gmail.com"].includes(email);
+      const ispId = userData?.user?.user_metadata?.isp_id;
+
+      // Fetch employees scoped to this ISP
+      let empQuery = supabase
         .from('employees')
         .select('*')
         .order('created_at', { ascending: false });
+      if (!isSuperAdmin && ispId) {
+        empQuery = empQuery.eq('isp_id', ispId);
+      }
+      const { data: empData, error: empError } = await empQuery;
       if (empError) throw empError;
 
       if (!empData || empData.length === 0) {

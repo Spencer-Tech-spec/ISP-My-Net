@@ -29,18 +29,34 @@ export default function PayrollAdminPage() {
     const fetchData = async () => {
         setLoading(true);
         try {
-            const { data: employees } = await supabase
-                .from('employees')
-                .select('*');
-            
-            const { data: requests } = await supabase
-                .from('withdrawal_requests')
-                .select('*')
-                .eq('status', 'pending');
+            const { data: userData } = await supabase.auth.getUser().catch(() => ({ data: { user: null } }));
+            const email = userData?.user?.email || "";
+            const isSuperAdmin = ["muneneoscar599@gmail.com", "lordcommander334@gmail.com"].includes(email);
+            const ispId = userData?.user?.user_metadata?.isp_id;
 
-            // Fetch profile names
-            const { data: profiles } = await supabase.from('profiles').select('id, full_name, email');
-            const profileMap = new Map((profiles || []).map((p: any) => [p.id, p]));
+            let empQuery = supabase.from('employees').select('*');
+            if (!isSuperAdmin && ispId) {
+                empQuery = empQuery.eq('isp_id', ispId);
+            }
+            const { data: employees } = await empQuery;
+            const empIds = (employees || []).map((e: any) => e.id);
+
+            let requests: any[] = [];
+            if (empIds.length > 0) {
+                const { data: reqData } = await supabase
+                    .from('withdrawal_requests')
+                    .select('*')
+                    .eq('status', 'pending')
+                    .in('employee_id', empIds);
+                requests = reqData || [];
+            }
+
+            // Fetch profile names for these employees
+            let profileMap = new Map();
+            if (empIds.length > 0) {
+                const { data: profiles } = await supabase.from('profiles').select('id, full_name, email').in('id', empIds);
+                profileMap = new Map((profiles || []).map((p: any) => [p.id, p]));
+            }
 
             const mappedEmployees = (employees || []).map((emp: any) => ({
                 ...emp,

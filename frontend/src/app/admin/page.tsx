@@ -50,27 +50,40 @@ export default function AdminDashboard() {
     const fetchDashboardData = async () => {
         setIsRefreshing(true);
         try {
-            // 1. Fetch real subscriber count from profiles
-            const { count: userCount } = await supabase
-                .from("profiles")
-                .select("*", { count: "exact", head: true });
+            const { data: userData } = await supabase.auth.getUser().catch(() => ({ data: { user: null } }));
+            const email = userData?.user?.email || "";
+            const isSuperAdmin = ["muneneoscar599@gmail.com", "lordcommander334@gmail.com"].includes(email);
+            const ispId = userData?.user?.user_metadata?.isp_id;
 
-            // 2. Fetch real completed payments from mpesa_transactions (valid columns only)
-            const { data: payments } = await supabase
+            // 1. Fetch subscriber count scoped to ISP
+            let profQuery = supabase.from("profiles").select("*", { count: "exact", head: true });
+            if (!isSuperAdmin && ispId) profQuery = profQuery.eq("isp_id", ispId);
+            const { count: userCount } = await profQuery;
+
+            // 2. Fetch real completed payments from mpesa_transactions scoped to ISP
+            let payQuery = supabase
                 .from("mpesa_transactions")
                 .select("id, phone_number, amount, status, result_desc, mpesa_receipt_number, created_at")
                 .ilike("status", "completed");
+            if (!isSuperAdmin && ispId) payQuery = payQuery.eq("isp_id", ispId);
+            const { data: payments } = await payQuery;
 
-            // 3. Fetch real recent transactions & hotspot vouchers
-            const { data: recentTxs } = await supabase
+            // 3. Fetch recent transactions scoped to ISP
+            let recentQuery = supabase
                 .from("mpesa_transactions")
                 .select("*")
                 .order("created_at", { ascending: false })
                 .limit(6);
+            if (!isSuperAdmin && ispId) recentQuery = recentQuery.eq("isp_id", ispId);
+            const { data: recentTxs } = await recentQuery;
 
-            const { data: vouchers } = await supabase
+            // Hotspot vouchers (Super Admin sees all; ISP Owner sees only their own if tagged)
+            const { data: allVouchers } = await supabase
                 .from("hotspot_vouchers")
-                .select("id, price, status, expires_at");
+                .select("*");
+            const vouchers = (!isSuperAdmin && ispId)
+                ? (allVouchers || []).filter((v: any) => v.isp_id && String(v.isp_id) === String(ispId))
+                : (allVouchers || []);
 
             const totalRevenue =
                 (payments as any[])?.reduce((acc: number, curr: any) => acc + (Number(curr.amount) || 0), 0) || 0;
@@ -101,12 +114,14 @@ export default function AdminDashboard() {
 
             setLiveTransactions(recentTxs || []);
 
-            // 4. Check linked MikroTik routers directly from Supabase, or fallback to tenant config
-            const { data: routersList } = await supabase
-                .from("mikrotik_routers")
-                .select("id, name, host, status")
-                .order("id", { ascending: true })
-                .limit(1);
+            // 4. Check linked MikroTik routers (Super Admin checks mikrotik_routers; ISP Owner checks their tenant config first)
+            const { data: routersList } = isSuperAdmin
+                ? await supabase
+                    .from("mikrotik_routers")
+                    .select("id, name, host, status")
+                    .order("id", { ascending: true })
+                    .limit(1)
+                : { data: null };
 
             if (routersList && routersList.length > 0) {
                 const r = routersList[0];

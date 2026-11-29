@@ -57,28 +57,33 @@ export async function GET(request: Request) {
             return NextResponse.json({ error: error.message }, { status: 500 });
         }
 
-        // Filter profiles by isp_id if the column exists on records and ispId is provided
+        // Strict tenant isolation: if ispId is provided, only return profiles belonging to that ISP
         const filteredProfiles = (profilesData || [])
-            .filter((p: any) => !ispId || !p.isp_id || String(p.isp_id) === String(ispId))
+            .filter((p: any) => {
+                if (ispId) return String(p.isp_id || "") === String(ispId);
+                return true;
+            })
             .map((p: any) => ({ ...p, record_type: "pppoe" }));
 
-        // Also include paid hotspot users using the ISP's system
+        // Include hotspot users only when viewing without a specific tenant filter (or matching isp_id if present)
         const { data: vouchersData } = await supabase
             .from("hotspot_vouchers")
-            .select("id, code, phone_number, package_name, status, price, created_at, expires_at")
+            .select("*")
             .order("created_at", { ascending: false })
             .limit(100);
 
-        const hotspotUsers = (vouchersData || []).map((v: any) => ({
-            id: `HS-${v.id}`,
-            full_name: `Hotspot User (${v.code})`,
-            email: v.code,
-            phone: v.phone_number || "N/A",
-            plan: v.package_name || "Hotspot Pass",
-            status: v.status === "expired" ? "Expired" : "Active",
-            created_at: v.created_at,
-            record_type: "hotspot",
-        }));
+        const hotspotUsers = (vouchersData || [])
+            .filter((v: any) => !ispId || (v.isp_id && String(v.isp_id) === String(ispId)))
+            .map((v: any) => ({
+                id: `HS-${v.id}`,
+                full_name: `Hotspot User (${v.code})`,
+                email: v.code,
+                phone: v.phone_number || "N/A",
+                plan: v.package_name || "Hotspot Pass",
+                status: v.status === "expired" ? "Expired" : "Active",
+                created_at: v.created_at,
+                record_type: "hotspot",
+            }));
 
         return NextResponse.json({
             subscribers: [...filteredProfiles, ...hotspotUsers],
@@ -93,7 +98,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
     try {
         const body = await request.json();
-        const { full_name, email, phone, plan, status, username, address, id_number } = body;
+        const { full_name, email, phone, plan, status, username, address, id_number, isp_id } = body;
 
         if (!full_name || !phone) {
             return NextResponse.json(
@@ -117,6 +122,7 @@ export async function POST(request: Request) {
         if (username) newSubscriber.username = username;
         if (address) newSubscriber.address = address;
         if (id_number) newSubscriber.id_number = id_number;
+        if (isp_id) newSubscriber.isp_id = isp_id;
 
         const { data, error } = await supabase
             .from("profiles")

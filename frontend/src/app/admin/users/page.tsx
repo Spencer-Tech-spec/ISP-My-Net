@@ -124,10 +124,13 @@ export default function SubscribersPage() {
 
         setIsAdding(true);
         try {
+            const supabase = createClient();
+            const { data: userData } = await supabase.auth.getUser().catch(() => ({ data: { user: null } }));
+            const ispId = userData?.user?.user_metadata?.isp_id || undefined;
             const res = await fetch("/api/subscribers", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(newSub),
+                body: JSON.stringify({ ...newSub, isp_id: ispId }),
             });
 
             const json = await res.json();
