@@ -46,6 +46,8 @@ function HotspotPortalContent() {
     const [copiedCode, setCopiedCode] = useState(false);
 
     const [checkingPayment, setCheckingPayment] = useState(false);
+    const [pendingNotice, setPendingNotice] = useState<string | null>(null);
+    const [connectCountdown, setConnectCountdown] = useState<number | null>(null);
 
     const supabase = createClient();
     const API_BASE =
@@ -55,15 +57,30 @@ function HotspotPortalContent() {
             ? "/backend-api"
             : process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8000";
 
-    const connectDeviceToMikrotik = (dstUrl = "https://www.google.com") => {
-        try {
-            const sep = mikrotikLoginUrl.includes("?") ? "&" : "?";
-            const authUrl = `${mikrotikLoginUrl}${sep}username=mynet&password=mynet123&dst=${encodeURIComponent(dstUrl)}`;
-            fetch(authUrl, { mode: "no-cors" }).catch(() => {});
-        } catch {
-            // ignore if outside hotspot subnet
-        }
+    const getMikrotikAuthUrl = (dstUrl = "https://www.google.com") => {
+        const sep = mikrotikLoginUrl.includes("?") ? "&" : "?";
+        return `${mikrotikLoginUrl}${sep}username=mynet&password=mynet123&dst=${encodeURIComponent(dstUrl)}`;
     };
+
+    const triggerConnectedPopup = (details: {
+        code: string;
+        packageName: string;
+        duration: string;
+        speed: string;
+    }) => {
+        setLoginSuccess(details);
+        setConnectCountdown(3);
+    };
+
+    useEffect(() => {
+        if (!loginSuccess || connectCountdown === null) return;
+        if (connectCountdown <= 0) {
+            window.location.href = getMikrotikAuthUrl();
+            return;
+        }
+        const t = setTimeout(() => setConnectCountdown((c) => (c !== null ? c - 1 : null)), 1000);
+        return () => clearTimeout(t);
+    }, [loginSuccess, connectCountdown]);
 
     useEffect(() => {
         const fetchPortalData = async () => {
@@ -159,15 +176,18 @@ function HotspotPortalContent() {
         }
     };
 
-    const checkPaymentStatus = async (ref: string) => {
+    const checkPaymentStatus = async (ref: string, manual = false) => {
         if (!ref) return;
         setCheckingPayment(true);
+        if (manual) setPendingNotice(null);
         try {
             const res = await fetch(`${API_BASE}/api/payhero/customer/status?reference=${encodeURIComponent(ref)}`);
             const data = await res.json();
             if (data.status === "COMPLETED" && data.confirmed) {
-                connectDeviceToMikrotik();
-                setLoginSuccess({
+                setPendingNotice(null);
+                setPaymentSuccess(null);
+                setActiveTab("login");
+                triggerConnectedPopup({
                     code: data.mpesa_receipt || ref,
                     packageName: data.voucher?.package_name || paymentSuccess?.package?.name || "Hotspot Pass",
                     duration: data.voucher?.duration_minutes
@@ -175,14 +195,15 @@ function HotspotPortalContent() {
                         : paymentSuccess?.package?.duration_label || "Active",
                     speed: data.voucher?.speed_limit || paymentSuccess?.package?.speed_limit || "5M/5M",
                 });
-                setPaymentSuccess(null);
-                setActiveTab("login");
             } else if (data.status === "FAILED") {
+                setPendingNotice(null);
                 setPaymentSuccess(null);
                 setErrorMessage("M-Pesa payment was cancelled or failed. Please try again.");
+            } else if (manual) {
+                setPendingNotice("Still waiting for M-Pesa confirmation. Complete the PIN prompt on your phone and wait a moment.");
             }
         } catch {
-            // keep polling silently
+            if (manual) setPendingNotice("Checking connection... please wait a moment.");
         } finally {
             setCheckingPayment(false);
         }
@@ -191,7 +212,7 @@ function HotspotPortalContent() {
     useEffect(() => {
         if (!paymentSuccess?.reference || paymentSuccess.status !== "PENDING") return;
         const interval = setInterval(() => {
-            checkPaymentStatus(paymentSuccess.reference);
+            checkPaymentStatus(paymentSuccess.reference, false);
         }, 3000);
         return () => clearInterval(interval);
     }, [paymentSuccess?.reference, paymentSuccess?.status]);
@@ -216,8 +237,7 @@ function HotspotPortalContent() {
                 throw new Error(vData.detail || "M-Pesa code not found or payment not completed.");
             }
 
-            connectDeviceToMikrotik();
-            setLoginSuccess({
+            triggerConnectedPopup({
                 code: vData.mpesa_receipt || cleanCode,
                 packageName: vData.package_name || "Hotspot Pass",
                 duration: `${vData.duration_minutes || 60} Minutes`,
@@ -390,8 +410,11 @@ function HotspotPortalContent() {
                                 </div>
 
                                 <div className="space-y-3">
+                                    {pendingNotice && (
+                                        <p className="text-xs text-amber-400 font-semibold">{pendingNotice}</p>
+                                    )}
                                     <button
-                                        onClick={() => checkPaymentStatus(paymentSuccess.reference)}
+                                        onClick={() => checkPaymentStatus(paymentSuccess.reference, true)}
                                         disabled={checkingPayment}
                                         className="w-full py-3.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-2xl text-sm transition-all shadow-lg shadow-blue-600/30 flex items-center justify-center gap-2 disabled:opacity-60"
                                     >
@@ -530,7 +553,7 @@ function HotspotPortalContent() {
                                 </div>
 
                                 <a
-                                    href={`${mikrotikLoginUrl}${mikrotikLoginUrl.includes("?") ? "&" : "?"}username=mynet&password=mynet123&dst=${encodeURIComponent("https://www.google.com")}`}
+                                    href={getMikrotikAuthUrl()}
                                     className="w-full py-4 bg-emerald-600 hover:bg-emerald-500 text-white font-black rounded-2xl text-base shadow-xl shadow-emerald-600/30 flex items-center justify-center gap-2 transition-all block"
                                 >
                                     Start Browsing Internet →
@@ -642,6 +665,55 @@ function HotspotPortalContent() {
                     </div>
                 )}
             </main>
+
+            {/* Connected Pop-Up Modal */}
+            {loginSuccess && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200">
+                    <div className="w-full max-w-md bg-slate-900 border border-emerald-500/40 rounded-3xl p-8 text-center space-y-6 shadow-2xl shadow-emerald-500/20 animate-in zoom-in-95 duration-200">
+                        <div className="w-20 h-20 bg-emerald-500/15 text-emerald-400 rounded-full flex items-center justify-center mx-auto ring-4 ring-emerald-500/20">
+                            <CheckCircle2 size={44} />
+                        </div>
+                        <div>
+                            <h3 className="text-2xl font-black text-white">Payment Confirmed!</h3>
+                            <p className="text-emerald-400 text-sm font-bold mt-1">
+                                You are now connected to the network
+                            </p>
+                        </div>
+
+                        <div className="p-4 bg-slate-950 rounded-2xl border border-slate-800 text-left space-y-2 text-xs">
+                            <div className="flex justify-between font-bold">
+                                <span className="text-slate-400">M-Pesa Code:</span>
+                                <span className="text-blue-400 font-mono">{loginSuccess.code}</span>
+                            </div>
+                            <div className="flex justify-between font-bold">
+                                <span className="text-slate-400">Package:</span>
+                                <span className="text-white">{loginSuccess.packageName}</span>
+                            </div>
+                            <div className="flex justify-between font-bold">
+                                <span className="text-slate-400">Duration:</span>
+                                <span className="text-white">{loginSuccess.duration}</span>
+                            </div>
+                            <div className="flex justify-between font-bold">
+                                <span className="text-slate-400">Speed:</span>
+                                <span className="text-emerald-400">{loginSuccess.speed}</span>
+                            </div>
+                        </div>
+
+                        <p className="text-xs text-slate-400">
+                            {connectCountdown !== null && connectCountdown > 0
+                                ? `Connecting your device to internet in ${connectCountdown}s...`
+                                : "Connecting your device..."}
+                        </p>
+
+                        <a
+                            href={getMikrotikAuthUrl()}
+                            className="w-full py-4 bg-emerald-600 hover:bg-emerald-500 text-white font-black rounded-2xl text-base shadow-xl shadow-emerald-600/30 flex items-center justify-center gap-2 transition-all block"
+                        >
+                            Connect &amp; Start Browsing →
+                        </a>
+                    </div>
+                </div>
+            )}
 
             {/* Footer */}
             <footer className="py-4 text-center text-xs text-slate-600 border-t border-slate-900">

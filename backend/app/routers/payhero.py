@@ -550,6 +550,60 @@ async def verify_mpesa_receipt_code(req: VerifyMpesaCodeRequest):
         if tx_res.data:
             voucher = _create_hotspot_voucher_for_tx(tx_res.data[0], code)
 
+    # 3. If still not found, check recent PENDING transactions against PayHero directly
+    # (in case PayHero webhook was missed while Render was waking up)
+    if not voucher:
+        api_key = os.getenv("PLATFORM_PAYHERO_API_KEY")
+        api_secret = os.getenv("PLATFORM_PAYHERO_API_SECRET", "")
+        basic_auth = os.getenv("PLATFORM_PAYHERO_BASIC_AUTH")
+        if basic_auth:
+            auth_header = basic_auth if basic_auth.startswith("Basic ") else f"Basic {basic_auth}"
+        elif api_key:
+            b64_auth = base64.b64encode(f"{api_key}:{api_secret}".encode()).decode("utf-8")
+            auth_header = f"Basic {b64_auth}"
+        else:
+            auth_header = None
+
+        if auth_header:
+            pending_res = supabase.table("mpesa_transactions").select("*").eq(
+                "status", "PENDING"
+            ).order("created_at", desc=True).limit(10).execute()
+            for ptx in (pending_res.data or []):
+                ref = ptx.get("checkout_request_id")
+                if not ref:
+                    continue
+                try:
+                    resp = requests.get(
+                        f"{PAYHERO_API_BASE_URL}/transaction-status",
+                        params={"reference": ref},
+                        headers={"Authorization": auth_header},
+                        timeout=5
+                    )
+                    if resp.ok:
+                        pdata = resp.json()
+                        p_status = str(pdata.get("status") or pdata.get("transaction_status") or "").upper()
+                        receipt = str(
+                            pdata.get("provider_reference")
+                            or pdata.get("mpesa_receipt")
+                            or pdata.get("MpesaReceiptNumber")
+                            or ""
+                        ).strip().upper()
+                        if p_status in ("SUCCESS", "COMPLETED", "TRUE") and receipt:
+                            supabase.table("mpesa_transactions").update({
+                                "status": "COMPLETED",
+                                "result_desc": "PayHero payment verified",
+                                "mpesa_receipt_number": receipt,
+                                "updated_at": datetime.utcnow().isoformat()
+                            }).eq("id", ptx["id"]).execute()
+                            ptx["status"] = "COMPLETED"
+                            ptx["mpesa_receipt_number"] = receipt
+                            created_v = _create_hotspot_voucher_for_tx(ptx, receipt)
+                            if receipt == code:
+                                voucher = created_v
+                                break
+                except Exception:
+                    pass
+
     if not voucher:
         raise HTTPException(
             status_code=404,
