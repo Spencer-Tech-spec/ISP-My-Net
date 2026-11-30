@@ -28,6 +28,8 @@ export default function SettingsPage() {
     }, []);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
+    const [registeringChannel, setRegisteringChannel] = useState(false);
+    const [channelStatusMsg, setChannelStatusMsg] = useState<{ type: "success" | "info" | "error"; text: string } | null>(null);
     const [settings, setSettings] = useState({
         company_name: "My Net ISP",
         support_email: "support@mynet.com",
@@ -42,6 +44,11 @@ export default function SettingsPage() {
         mpesa_initiator_name: "",
         mpesa_initiator_password: "",
         bank_account_number: "",
+        // Direct Payout / Settlement Details
+        settlement_type: "paybill",
+        settlement_shortcode: "",
+        settlement_account: "",
+        settlement_name: "",
         // PayHero Integration
         payhero_channel_id: "",
         payhero_api_key: "",
@@ -99,6 +106,10 @@ export default function SettingsPage() {
                         payhero_api_key: tData.payhero_api_key || prev.payhero_api_key,
                         payhero_api_secret: tData.payhero_api_secret || prev.payhero_api_secret,
                         preferred_gateway: tData.preferred_gateway || prev.preferred_gateway,
+                        settlement_type: tData.settlement_type || prev.settlement_type,
+                        settlement_shortcode: tData.settlement_shortcode || prev.settlement_shortcode,
+                        settlement_account: tData.settlement_account || prev.settlement_account,
+                        settlement_name: tData.settlement_name || tData.company_name || prev.settlement_name,
                     } : {})
                 }));
             } catch (e) {
@@ -157,6 +168,75 @@ export default function SettingsPage() {
             alert("Saved with notice: " + (error.message || "Updated successfully."));
         } finally {
             setSaving(false);
+        }
+    };
+
+    const handleRegisterChannel = async () => {
+        if (!settings.settlement_shortcode?.trim()) {
+            setChannelStatusMsg({ type: "error", text: "Please enter your Paybill, Till, or Bank Shortcode." });
+            return;
+        }
+        if (settings.settlement_type !== "till" && !settings.settlement_account?.trim()) {
+            setChannelStatusMsg({ type: "error", text: "Please enter your Account Number." });
+            return;
+        }
+        const desc = (settings.settlement_name || settings.company_name || "").trim();
+        if (!desc) {
+            setChannelStatusMsg({ type: "error", text: "Please enter your Business / Account Name." });
+            return;
+        }
+
+        setRegisteringChannel(true);
+        setChannelStatusMsg(null);
+        try {
+            const { ispId: resolvedIspId } = await getClientTenantContext(supabase);
+            const storedIspId = typeof window !== "undefined" ? localStorage.getItem("impersonate_isp_id") : null;
+            const targetIspId = storedIspId || resolvedIspId;
+
+            const { data: sessionData } = await supabase.auth.getSession();
+            const token = sessionData?.session?.access_token;
+
+            const apiBase =
+                typeof window !== "undefined" &&
+                window.location.hostname !== "localhost" &&
+                window.location.hostname !== "127.0.0.1"
+                    ? "/backend-api"
+                    : (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000");
+
+            const res = await fetch(`${apiBase}/payhero/register-channel`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                },
+                body: JSON.stringify({
+                    isp_id: targetIspId || undefined,
+                    channel_type: settings.settlement_type || "paybill",
+                    short_code: settings.settlement_shortcode.trim(),
+                    account_number: settings.settlement_account?.trim() || "",
+                    description: desc,
+                }),
+            });
+
+            const data = await res.json();
+            if (!res.ok) {
+                throw new Error(data.detail || data.message || "Failed to register payout channel");
+            }
+
+            if (data.channel_id) {
+                setSettings((prev) => ({
+                    ...prev,
+                    payhero_channel_id: String(data.channel_id),
+                    preferred_gateway: "payhero",
+                }));
+                setChannelStatusMsg({ type: "success", text: data.message });
+            } else {
+                setChannelStatusMsg({ type: "info", text: data.message });
+            }
+        } catch (err: any) {
+            setChannelStatusMsg({ type: "error", text: err.message || "Could not activate payout channel." });
+        } finally {
+            setRegisteringChannel(false);
         }
     };
 
@@ -250,7 +330,7 @@ export default function SettingsPage() {
 
                         {activeTab === "payments" && (
                             <div className="space-y-8 animate-in slide-in-from-right-2 duration-300">
-                                {/* Option 1: PayHero Kenya (Active Channel 13240) */}
+                                {/* Option 1: PayHero Kenya Direct Settlement */}
                                 <div className="p-6 bg-gradient-to-br from-emerald-50/70 to-teal-50/40 rounded-2xl border border-emerald-200/80 space-y-6">
                                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-emerald-100 pb-4">
                                         <div>
@@ -261,7 +341,7 @@ export default function SettingsPage() {
                                                 </span>
                                             </div>
                                             <p className="text-xs text-slate-500 mt-0.5">
-                                                Enter your assigned PayHero Channel ID so customer M-Pesa payments settle directly into your Paybill or Till.
+                                                Enter your M-Pesa Paybill, Till Number, or Bank details below so customer payments settle directly into your account.
                                             </p>
                                         </div>
                                         <a
@@ -270,18 +350,107 @@ export default function SettingsPage() {
                                             rel="noreferrer"
                                             className="text-xs font-bold text-emerald-700 hover:text-emerald-800 underline flex items-center gap-1"
                                         >
-                                            Get API Keys on PayHero &rarr;
+                                            PayHero Dashboard &rarr;
                                         </a>
                                     </div>
 
-                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                    {/* Direct Payout / Settlement Account Setup */}
+                                    <div className="p-4 bg-white/90 rounded-xl border border-emerald-200 space-y-4">
+                                        <div className="flex items-center justify-between">
+                                            <div>
+                                                <h4 className="text-sm font-black text-slate-800">Receive Funds Directly (Your Payout Account)</h4>
+                                                <p className="text-[11px] text-slate-500">Fill in where you want subscriber M-Pesa payments deposited, then click Activate.</p>
+                                            </div>
+                                        </div>
+
+                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                            <div className="space-y-1.5">
+                                                <label className="text-xs font-black text-slate-600 uppercase tracking-widest">Channel Type</label>
+                                                <select
+                                                    value={settings.settlement_type || "paybill"}
+                                                    onChange={(e) => setSettings({ ...settings, settlement_type: e.target.value })}
+                                                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 border border-emerald-200 focus:ring-2 focus:ring-emerald-500/20 outline-none font-bold text-slate-800"
+                                                >
+                                                    <option value="paybill">M-Pesa Paybill (or Bank Paybill)</option>
+                                                    <option value="till">M-Pesa Buy Goods (Till Number)</option>
+                                                    <option value="bank">Bank Account</option>
+                                                </select>
+                                            </div>
+
+                                            <div className="space-y-1.5">
+                                                <label className="text-xs font-black text-slate-600 uppercase tracking-widest">
+                                                    {settings.settlement_type === "till" ? "Till Number" : settings.settlement_type === "bank" ? "Bank Paybill / Shortcode" : "Paybill Number"}
+                                                </label>
+                                                <input
+                                                    type="text"
+                                                    value={settings.settlement_shortcode || ""}
+                                                    onChange={(e) => setSettings({ ...settings, settlement_shortcode: e.target.value })}
+                                                    placeholder={settings.settlement_type === "till" ? "e.g. 123456" : "e.g. 247247"}
+                                                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 border border-emerald-200 focus:ring-2 focus:ring-emerald-500/20 outline-none font-bold text-slate-800"
+                                                />
+                                            </div>
+
+                                            {settings.settlement_type !== "till" && (
+                                                <div className="space-y-1.5">
+                                                    <label className="text-xs font-black text-slate-600 uppercase tracking-widest">Account Number</label>
+                                                    <input
+                                                        type="text"
+                                                        value={settings.settlement_account || ""}
+                                                        onChange={(e) => setSettings({ ...settings, settlement_account: e.target.value })}
+                                                        placeholder="e.g. 563565"
+                                                        className="w-full px-4 py-2.5 rounded-xl bg-slate-50 border border-emerald-200 focus:ring-2 focus:ring-emerald-500/20 outline-none font-bold text-slate-800"
+                                                    />
+                                                </div>
+                                            )}
+
+                                            <div className="space-y-1.5">
+                                                <label className="text-xs font-black text-slate-600 uppercase tracking-widest">Account / Business Name</label>
+                                                <input
+                                                    type="text"
+                                                    value={settings.settlement_name || ""}
+                                                    onChange={(e) => setSettings({ ...settings, settlement_name: e.target.value })}
+                                                    placeholder="e.g. INFINITY NETWORKS"
+                                                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 border border-emerald-200 focus:ring-2 focus:ring-emerald-500/20 outline-none font-bold text-slate-800"
+                                                />
+                                            </div>
+                                        </div>
+
+                                        {channelStatusMsg && (
+                                            <div className={`p-3 rounded-xl text-xs font-semibold ${
+                                                channelStatusMsg.type === "success"
+                                                    ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                                                    : channelStatusMsg.type === "error"
+                                                    ? "bg-red-50 text-red-700 border border-red-200"
+                                                    : "bg-amber-50 text-amber-800 border border-amber-200"
+                                            }`}>
+                                                {channelStatusMsg.text}
+                                            </div>
+                                        )}
+
+                                        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                                            <p className="text-[11px] text-slate-500">
+                                                Automatically registers your payout channel and links your Channel ID.
+                                            </p>
+                                            <button
+                                                type="button"
+                                                onClick={handleRegisterChannel}
+                                                disabled={registeringChannel}
+                                                className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black tracking-wide transition flex items-center gap-2 disabled:opacity-60 cursor-pointer"
+                                            >
+                                                {registeringChannel ? <Loader2 size={14} className="animate-spin" /> : null}
+                                                {registeringChannel ? "Activating..." : "Save & Activate Direct Payouts"}
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2">
                                         <div className="space-y-2">
                                             <label className="text-xs font-black text-slate-600 uppercase tracking-widest">PayHero Channel ID</label>
                                             <input
                                                 type="text"
                                                 value={settings.payhero_channel_id || ""}
                                                 onChange={(e) => setSettings({ ...settings, payhero_channel_id: e.target.value })}
-                                                placeholder="e.g. 16038"
+                                                placeholder="Auto-filled when activated (or enter existing ID)"
                                                 className="w-full px-4 py-3 rounded-xl bg-white border border-emerald-200 focus:ring-2 focus:ring-emerald-500/20 outline-none font-bold text-slate-800"
                                             />
                                         </div>

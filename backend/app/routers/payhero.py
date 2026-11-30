@@ -46,6 +46,14 @@ class PayHeroSettingsRequest(BaseModel):
     payhero_provider: Optional[str] = "m-pesa"
     preferred_gateway: Optional[str] = "both"  # 'mpesa', 'payhero', 'both'
 
+class RegisterChannelRequest(BaseModel):
+    isp_id: Optional[str] = None
+    channel_type: str = "paybill"  # 'paybill', 'till', 'bank'
+    short_code: str
+    account_number: Optional[str] = ""
+    description: str
+
+
 
 # ─── Helper Functions ─────────────────────────────────────────────────────────
 
@@ -76,6 +84,19 @@ def get_platform_payhero_credentials():
     }
 
 
+def _get_platform_auth_header() -> Optional[str]:
+    """Builds Basic Auth header for the platform PayHero account."""
+    basic_auth = os.getenv("PLATFORM_PAYHERO_BASIC_AUTH")
+    if basic_auth:
+        return basic_auth if basic_auth.startswith("Basic ") else f"Basic {basic_auth}"
+    api_key = os.getenv("PLATFORM_PAYHERO_API_KEY")
+    api_secret = os.getenv("PLATFORM_PAYHERO_API_SECRET", "")
+    if api_key:
+        b64_auth = base64.b64encode(f"{api_key}:{api_secret}".encode()).decode("utf-8")
+        return f"Basic {b64_auth}"
+    return None
+
+
 def send_payhero_stk(
     amount: float,
     phone: str,
@@ -87,8 +108,9 @@ def send_payhero_stk(
     provider: str = "m-pesa"
 ) -> dict:
     """Dispatches STK push request to PayHero v2 API."""
+    platform_key = os.getenv("PLATFORM_PAYHERO_API_KEY")
     basic_auth = os.getenv("PLATFORM_PAYHERO_BASIC_AUTH")
-    if basic_auth:
+    if basic_auth and (not api_key or api_key == platform_key):
         auth_header = basic_auth if basic_auth.startswith("Basic ") else f"Basic {basic_auth}"
     else:
         auth_str = f"{api_key}:{api_secret}"
@@ -755,3 +777,135 @@ async def update_payhero_settings(
     supabase.table("isp_tenants").update(update_data).eq("id", ctx.isp_id).execute()
 
     return {"status": "success", "message": "PayHero settings saved successfully."}
+
+
+@router.post("/register-channel")
+async def register_payhero_channel(
+    req: RegisterChannelRequest,
+    ctx: Optional[TenantContext] = Depends(get_optional_tenant_context)
+):
+    """
+    Allows an ISP owner to submit their M-Pesa Paybill / Till / Bank details
+    to receive customer funds directly.
+    Automatically checks/registers a PayHero Payment Channel via PayHero v2 API
+    and saves the resulting channel_id to isp_tenants.
+    """
+    target_isp_id = req.isp_id or (ctx.isp_id if ctx and ctx.isp_id else None)
+    if not target_isp_id and ctx and getattr(ctx, "user_id", None) and supabase:
+        t_res = supabase.table("isp_tenants").select("id").eq("owner_id", ctx.user_id).limit(1).execute()
+        if t_res.data:
+            target_isp_id = t_res.data[0]["id"]
+
+    if not target_isp_id:
+        raise HTTPException(status_code=400, detail="Could not resolve ISP tenant.")
+
+    channel_type = (req.channel_type or "paybill").lower().strip()
+    if channel_type not in ("paybill", "till", "bank"):
+        raise HTTPException(status_code=400, detail="channel_type must be 'paybill', 'till', or 'bank'.")
+
+    short_code_clean = req.short_code.strip()
+    if not short_code_clean.isdigit():
+        raise HTTPException(status_code=400, detail="Paybill / Till / Bank Shortcode must be numeric.")
+
+    acct_num_clean = (req.account_number or "").strip()
+    desc_clean = req.description.strip()
+    if not desc_clean:
+        raise HTTPException(status_code=400, detail="Business / Account Name is required.")
+
+    # Save settlement details on isp_tenants (gracefully handle if optional columns not yet migrated)
+    if supabase:
+        try:
+            supabase.table("isp_tenants").update({
+                "settlement_type": channel_type,
+                "settlement_shortcode": short_code_clean,
+                "settlement_account": acct_num_clean,
+                "settlement_name": desc_clean,
+            }).eq("id", target_isp_id).execute()
+        except Exception as e:
+            print(f"Note: optional settlement columns not updated: {e}")
+
+    auth_header = _get_platform_auth_header()
+    if not auth_header:
+        return {
+            "status": "saved_pending_channel",
+            "message": "Your payout details were saved. Platform PayHero API credentials are not configured yet; admin will activate your channel.",
+            "channel_id": None,
+        }
+
+    headers = {"Authorization": auth_header, "Content-Type": "application/json"}
+    channels_url = f"{PAYHERO_API_BASE_URL}/payment_channels"
+
+    # 1. Fetch existing channels to check for duplicates & auto-detect account_id
+    account_id = os.getenv("PLATFORM_PAYHERO_ACCOUNT_ID")
+    existing_channel_id = None
+    try:
+        list_resp = requests.get(channels_url, headers=headers, timeout=15)
+        if list_resp.ok:
+            list_data = list_resp.json()
+            channels = list_data if isinstance(list_data, list) else (list_data.get("payment_channels") or list_data.get("data") or [])
+            for ch in channels:
+                if not account_id and ch.get("account_id"):
+                    account_id = str(ch["account_id"])
+                ch_short = str(ch.get("short_code", "")).strip()
+                ch_acct = str(ch.get("account_number", "")).strip()
+                if ch_short == short_code_clean and (channel_type == "till" or ch_acct == acct_num_clean):
+                    existing_channel_id = str(ch.get("id") or ch.get("channel_id"))
+                    break
+    except Exception as e:
+        print(f"Warning checking existing PayHero channels: {e}")
+
+    if existing_channel_id:
+        if supabase:
+            supabase.table("isp_tenants").update({
+                "payhero_channel_id": existing_channel_id,
+                "preferred_gateway": "payhero",
+            }).eq("id", target_isp_id).execute()
+        return {
+            "status": "activated",
+            "message": f"Matched existing PayHero Channel #{existing_channel_id}! Funds will settle directly to {short_code_clean}.",
+            "channel_id": existing_channel_id,
+        }
+
+    # 2. Register new Payment Channel on PayHero
+    payload = {
+        "channel_type": channel_type,
+        "short_code": int(short_code_clean),
+        "account_number": acct_num_clean or short_code_clean,
+        "description": desc_clean,
+    }
+    if account_id and str(account_id).isdigit():
+        payload["account_id"] = int(account_id)
+
+    try:
+        create_resp = requests.post(channels_url, json=payload, headers=headers, timeout=20)
+        create_data = create_resp.json() if create_resp.headers.get("content-type", "").startswith("application/json") else {"text": create_resp.text}
+        if create_resp.ok:
+            new_id = str(
+                create_data.get("id")
+                or create_data.get("channel_id")
+                or (create_data.get("payment_channel") or {}).get("id")
+                or ""
+            )
+            if new_id and supabase:
+                supabase.table("isp_tenants").update({
+                    "payhero_channel_id": new_id,
+                    "preferred_gateway": "payhero",
+                }).eq("id", target_isp_id).execute()
+            return {
+                "status": "activated",
+                "message": f"Direct Payout Channel #{new_id} created and activated! Customer payments now settle directly to your account.",
+                "channel_id": new_id,
+            }
+        else:
+            err_msg = create_data.get("message") or create_data.get("error") or str(create_data)
+            return {
+                "status": "saved_pending_channel",
+                "message": f"Payout details saved, but PayHero auto-registration returned: {err_msg}. Support/Admin can activate your Channel ID.",
+                "channel_id": None,
+            }
+    except Exception as e:
+        return {
+            "status": "saved_pending_channel",
+            "message": f"Payout details saved, but could not reach PayHero right now ({e}).",
+            "channel_id": None,
+        }
