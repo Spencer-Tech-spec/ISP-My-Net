@@ -25,6 +25,7 @@ import { createClient } from "@/lib/supabase";
 function HotspotPortalContent() {
     const searchParams = useSearchParams();
     const routerId = searchParams.get("router");
+    const routerName = searchParams.get("hs-name") || searchParams.get("identity") || null;
     const mikrotikLoginUrl = searchParams.get("link-login") || "http://10.5.50.1/login";
 
     const [activeTab, setActiveTab] = useState<"buy" | "login" | "recover">("buy");
@@ -89,10 +90,12 @@ function HotspotPortalContent() {
                 // 1. Fetch Router & Packages via server-side API (bypasses anon RLS and enforces ISP scoping)
                 let pData: any[] | null = null;
                 try {
-                    const url = routerId
-                        ? `/api/packages?router_id=${encodeURIComponent(routerId)}&active_only=true`
-                        : `/api/packages?active_only=true`;
-                    const res = await fetch(url);
+                    const params = new URLSearchParams();
+                    if (routerId) params.set("router_id", routerId);
+                    else if (routerName) params.set("router_name", routerName);
+                    params.set("active_only", "true");
+
+                    const res = await fetch(`/api/packages?${params.toString()}`);
                     if (res.ok) {
                         const json = await res.json();
                         if (json.router) setRouterInfo(json.router);
@@ -156,7 +159,7 @@ function HotspotPortalContent() {
         };
 
         fetchPortalData();
-    }, [routerId]);
+    }, [routerId, routerName]);
 
     const handleBuyPackage = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -179,10 +182,10 @@ function HotspotPortalContent() {
                 body: JSON.stringify({
                     phone_number: cleanPhone,
                     amount: selectedPackage.price,
-                    account_reference: `HOTSPOT-${routerId || "MAIN"}`,
+                    account_reference: `HOTSPOT-${routerId || routerInfo?.id || "MAIN"}`,
                     customer_name: `Hotspot Customer`,
                     package_id: String(selectedPackage.id),
-                    router_id: routerId ? Number(routerId) : null,
+                    router_id: routerId ? Number(routerId) : (routerInfo?.id ? Number(routerInfo.id) : null),
                     isp_id: routerInfo?.isp_id || selectedPackage?.isp_id || null
                 }),
             });

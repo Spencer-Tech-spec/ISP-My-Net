@@ -183,34 +183,48 @@ export default function NetworkPage() {
                     .catch(() => {});
             }
 
-            // 2. Fetch Packages
-            const { data: pkgData } = await supabase
-                .from("hotspot_packages")
-                .select("*")
-                .order("price", { ascending: true });
-            const scopedRouterIds = new Set(scopedRouters.map((r: any) => String(r.id)));
-            const scopedPackages = (!isSuperAdmin && ispId)
-                ? (pkgData || []).filter((p: any) =>
-                    (p.isp_id && String(p.isp_id) === String(ispId)) ||
-                    (!p.isp_id && p.router_id && scopedRouterIds.has(String(p.router_id)))
-                )
-                : (pkgData || []);
-            
-            if (scopedPackages.length > 0) {
-                setPackages(scopedPackages);
-            } else if (!isSuperAdmin && ispId) {
-                setPackages([]);
-            } else {
-                // Fallback default packages
-                setPackages([
-                    { id: 1, name: "1 Hour Pass", price: 20, duration_label: "1 Hour", duration_minutes: 60, speed_limit: "5M/5M", device_limit: 1, is_active: true },
-                    { id: 2, name: "3 Hours Blast", price: 40, duration_label: "3 Hours", duration_minutes: 180, speed_limit: "5M/5M", device_limit: 1, is_active: true },
-                    { id: 3, name: "12 Hours Unlimited", price: 70, duration_label: "12 Hours", duration_minutes: 720, speed_limit: "6M/6M", device_limit: 1, is_active: true },
-                    { id: 4, name: "24 Hours Daily", price: 100, duration_label: "24 Hours", duration_minutes: 1440, speed_limit: "8M/8M", device_limit: 1, is_active: true },
-                    { id: 5, name: "7 Days Weekly", price: 400, duration_label: "7 Days", duration_minutes: 10080, speed_limit: "10M/10M", device_limit: 2, is_active: true },
-                    { id: 6, name: "30 Days Monthly", price: 1200, duration_label: "30 Days", duration_minutes: 43200, speed_limit: "15M/15M", device_limit: 3, is_active: true }
-                ]);
+            // 2. Fetch Packages via server API (bypasses RLS) with ISP scoping
+            let allPkgData: any[] = [];
+            try {
+                // Fetch packages for each of this ISP's routers via server route
+                if (!isSuperAdmin && scopedRouters.length > 0) {
+                    const pkgPromises = scopedRouters.map(async (r: any) => {
+                        const res = await fetch(`/api/packages?router_id=${r.id}`);
+                        if (res.ok) {
+                            const json = await res.json();
+                            return json.packages || [];
+                        }
+                        return [];
+                    });
+                    const results = await Promise.all(pkgPromises);
+                    const seen = new Set<string>();
+                    for (const pkgList of results) {
+                        for (const p of pkgList) {
+                            if (!seen.has(String(p.id))) {
+                                seen.add(String(p.id));
+                                allPkgData.push(p);
+                            }
+                        }
+                    }
+                } else {
+                    // Super Admin: fetch all packages
+                    const res = await fetch(`/api/packages`);
+                    if (res.ok) {
+                        const json = await res.json();
+                        allPkgData = json.packages || [];
+                    }
+                }
+            } catch (pkgErr) {
+                console.warn("Server /api/packages failed, falling back to Supabase:", pkgErr);
+                const { data: pkgData } = await supabase
+                    .from("hotspot_packages")
+                    .select("*")
+                    .order("price", { ascending: true });
+                allPkgData = pkgData || [];
             }
+
+            allPkgData.sort((a: any, b: any) => (a.price || 0) - (b.price || 0));
+            setPackages(allPkgData);
 
             // 3. Fetch Vouchers
             const { data: voucherData } = await supabase

@@ -273,10 +273,10 @@ async def generate_router_script(router_id: int):
 /ip dns set allow-remote-requests=yes
 /ip dhcp-server network set [find address="10.5.50.0/24"] dns-server=10.5.50.1
 
-# 3. Configure Hotspot Server Profile (IP redirect avoids Android DNS errors)
-/ip hotspot profile set [find] dns-name="" login-by=http-chap,http-pap,cookie use-radius=no
+# 3. Configure Hotspot Server Profile — redirect to Cloud Portal
+/ip hotspot profile set [find] dns-name="" login-by=http-chap,http-pap,cookie use-radius=no login-url="{portal_url}"
 
-# 3. Allow Walled Garden Access for Cloud Portal, Backend, Supabase & PayHero
+# 4. Allow Walled Garden Access for Cloud Portal, Backend, Supabase & PayHero
 /ip hotspot walled-garden
 add dst-host="*.vercel.app" action=allow comment="Allow Vercel Portal"
 add dst-host="*.onrender.com" action=allow comment="Allow Render Backend"
@@ -285,11 +285,11 @@ add dst-host="*.payhero.co.ke" action=allow comment="Allow PayHero Gateway"
 add dst-host="*.safaricom.co.ke" action=allow comment="Allow Safaricom M-Pesa"
 add dst-host="*mynet*" action=allow comment="Allow Billing Portal"
 
-# 4. Create Hotspot User Profile with Shared Limits
+# 5. Create Hotspot User Profile with Shared Limits
 /ip hotspot user profile
 :if ([:len [find name="default-billing"]] = 0) do={{ add name="default-billing" keepalive-timeout=5m status-autorefresh=1m transparent-proxy=no }}
 
-# 5. Success note
+# 6. Success note
 :put "MyNet Hotspot configuration applied for {router_name}! Hotspot Portal Link: {portal_url}"
 """
 

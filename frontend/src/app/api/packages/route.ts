@@ -19,12 +19,14 @@ function getAdminClient() {
 export async function GET(request: Request) {
     try {
         const { searchParams } = new URL(request.url);
-        const routerId = searchParams.get("router_id");
+        let routerId = searchParams.get("router_id");
+        const routerName = searchParams.get("router_name");
         const activeOnly = searchParams.get("active_only") === "true";
 
         const supabaseAdmin = getAdminClient();
         let routerInfo: any = null;
 
+        // Look up by router_id first
         if (routerId) {
             const { data: rData } = await supabaseAdmin
                 .from("mikrotik_routers")
@@ -32,6 +34,20 @@ export async function GET(request: Request) {
                 .eq("id", routerId)
                 .maybeSingle();
             routerInfo = rData || null;
+        }
+
+        // If no router found by ID but router_name provided, look up by name or hotspot_name
+        if (!routerInfo && routerName) {
+            const { data: rData } = await supabaseAdmin
+                .from("mikrotik_routers")
+                .select("*")
+                .or(`name.ilike.${routerName},hotspot_name.ilike.${routerName}`)
+                .limit(1)
+                .maybeSingle();
+            if (rData) {
+                routerInfo = rData;
+                routerId = String(rData.id);
+            }
         }
 
         const buildBaseQuery = () => {
