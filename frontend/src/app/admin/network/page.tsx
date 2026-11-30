@@ -300,7 +300,11 @@ export default function NetworkPage() {
         e.preventDefault();
         setIsSaving(true);
         try {
-            const { data, error } = await supabase.from("mikrotik_routers").insert({
+            const { ispId } = await getClientTenantContext(supabase);
+            const storedIspId = typeof window !== "undefined" ? localStorage.getItem("impersonate_isp_id") : null;
+            const targetIspId = storedIspId || ispId || null;
+
+            const insertPayload: any = {
                 name: newNode.name,
                 host: newNode.host,
                 port: newNode.port,
@@ -310,18 +314,25 @@ export default function NetworkPage() {
                 hotspot_name: newNode.hotspot_name,
                 dns_name: newNode.dns_name,
                 location: newNode.location,
-            }).select();
+            };
+            if (targetIspId) insertPayload.isp_id = targetIspId;
+
+            const { data, error } = await supabase.from("mikrotik_routers").insert(insertPayload).select();
 
             if (error) {
                 // If Supabase schema has not run the hotspot_schema.sql migration yet, insert core fields
                 if (error.message?.includes("column") || error.code === "PGRST204") {
-                    const fallbackRes = await supabase.from("mikrotik_routers").insert({
+                    const corePayload: any = {
                         name: newNode.name,
                         host: newNode.host,
                         port: newNode.port,
                         username: newNode.username,
                         password: newNode.password,
-                    }).select();
+                    };
+                    if (targetIspId && !error.message?.includes("isp_id")) {
+                        corePayload.isp_id = targetIspId;
+                    }
+                    const fallbackRes = await supabase.from("mikrotik_routers").insert(corePayload).select();
                     if (fallbackRes.error) throw fallbackRes.error;
                     alert("Router saved with core credentials!\n\nNotice: Please run 'hotspot_schema.sql' in your Supabase SQL Editor to enable full hotspot branding and custom captive domain columns.");
                 } else {
@@ -408,6 +419,10 @@ export default function NetworkPage() {
         e.preventDefault();
         setIsSaving(true);
         try {
+            const { ispId } = await getClientTenantContext(supabase);
+            const storedIspId = typeof window !== "undefined" ? localStorage.getItem("impersonate_isp_id") : null;
+            const targetIspId = storedIspId || ispId || null;
+
             const payload: any = {
                 name: newPackage.name,
                 price: Number(newPackage.price),
@@ -417,6 +432,7 @@ export default function NetworkPage() {
                 device_limit: Number(newPackage.device_limit),
                 is_active: true,
             };
+            if (targetIspId) payload.isp_id = targetIspId;
             if (newPackage.router_id) {
                 payload.router_id = Number(newPackage.router_id);
             }
@@ -645,7 +661,11 @@ export default function NetworkPage() {
             const now = new Date();
             const expiresAt = new Date(now.getTime() + Number(freeVoucherForm.duration_minutes) * 60000).toISOString();
 
-            const payload = {
+            const { ispId } = await getClientTenantContext(supabase);
+            const storedIspId = typeof window !== "undefined" ? localStorage.getItem("impersonate_isp_id") : null;
+            const targetIspId = storedIspId || ispId || null;
+
+            const payload: any = {
                 code,
                 router_id: freeVoucherForm.router_id ? Number(freeVoucherForm.router_id) : null,
                 package_name: `Free VIP (${label})`,
@@ -660,6 +680,7 @@ export default function NetworkPage() {
                 used_at: now.toISOString(),
                 expires_at: expiresAt,
             };
+            if (targetIspId) payload.isp_id = targetIspId;
 
             const { data, error } = await supabase.from("hotspot_vouchers").insert([payload]).select().single();
             if (error) throw new Error(error.message);
