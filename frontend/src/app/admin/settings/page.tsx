@@ -78,8 +78,8 @@ export default function SettingsPage() {
                     const { data } = await supabase.from('isp_tenants').select('*').eq('id', targetIspId).maybeSingle();
                     tData = data;
                 }
-                // If still no data and we are an ISP owner (not super admin), try by owner_id
-                if (!tData && !isSuperAdmin && user) {
+                // If still no data, try by owner_id (works for both Super Admin and ISP owners)
+                if (!tData && user) {
                     const { data } = await supabase.from('isp_tenants').select('*').eq('owner_id', user.id).maybeSingle();
                     tData = data;
                 }
@@ -113,16 +113,18 @@ export default function SettingsPage() {
     const handleSave = async () => {
         setSaving(true);
         try {
-            // 1. Save to settings table (super admin global)
-            await supabase
-                .from('settings')
-                .upsert({ id: 1, ...settings });
-
-            // 2. Save to isp_tenants scoped to this ISP owner
             const { isSuperAdmin, ispId: resolvedIspId, user } = await getClientTenantContext(supabase);
             const storedIspId = typeof window !== "undefined" ? localStorage.getItem("impersonate_isp_id") : null;
             const targetIspId = storedIspId || resolvedIspId;
 
+            // 1. Save to global settings table ONLY for Super Admin
+            if (isSuperAdmin) {
+                await supabase
+                    .from('settings')
+                    .upsert({ id: 1, ...settings });
+            }
+
+            // 2. Save to isp_tenants scoped to this ISP
             const tenantPayload = {
                 company_name: settings.company_name,
                 mpesa_shortcode: settings.mpesa_shortcode,
@@ -138,8 +140,14 @@ export default function SettingsPage() {
 
             if (targetIspId) {
                 await supabase.from('isp_tenants').update(tenantPayload).eq('id', targetIspId);
-            } else if (!isSuperAdmin && user) {
-                // fallback: update by owner_id
+            } else if (isSuperAdmin && user) {
+                // Super Admin fallback: find their own tenant by owner_id
+                const { data: saT } = await supabase.from('isp_tenants').select('id').eq('owner_id', user.id).limit(1);
+                if (saT && saT.length > 0) {
+                    await supabase.from('isp_tenants').update(tenantPayload).eq('id', saT[0].id);
+                }
+            } else if (user) {
+                // ISP owner fallback: update by owner_id
                 await supabase.from('isp_tenants').update(tenantPayload).eq('owner_id', user.id);
             }
 
