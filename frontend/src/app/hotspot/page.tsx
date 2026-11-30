@@ -87,19 +87,29 @@ function HotspotPortalContent() {
             setLoading(true);
             try {
                 // 1. Fetch Router Details if router ID is provided
+                let fetchedRouter: any = null;
                 if (routerId) {
                     const { data: rData } = await supabase
                         .from("mikrotik_routers")
                         .select("*")
                         .eq("id", routerId)
                         .single();
-                    if (rData) setRouterInfo(rData);
+                    if (rData) {
+                        fetchedRouter = rData;
+                        setRouterInfo(rData);
+                    }
                 }
 
-                // 2. Fetch Packages for this router or global
+                // 2. Fetch Packages scoped strictly to this router & its ISP
                 let query = supabase.from("hotspot_packages").select("*").eq("is_active", true);
                 if (routerId) {
-                    query = query.or(`router_id.eq.${routerId},router_id.is.null`);
+                    if (fetchedRouter?.isp_id) {
+                        query = query
+                            .eq("isp_id", fetchedRouter.isp_id)
+                            .or(`router_id.eq.${routerId},router_id.is.null`);
+                    } else {
+                        query = query.eq("router_id", routerId);
+                    }
                 }
                 const { data: pData } = await query.order("price", { ascending: true });
 
@@ -152,7 +162,8 @@ function HotspotPortalContent() {
                     account_reference: `HOTSPOT-${routerId || "MAIN"}`,
                     customer_name: `Hotspot Customer`,
                     package_id: String(selectedPackage.id),
-                    router_id: routerId ? Number(routerId) : null
+                    router_id: routerId ? Number(routerId) : null,
+                    isp_id: routerInfo?.isp_id || selectedPackage?.isp_id || null
                 }),
             });
 
