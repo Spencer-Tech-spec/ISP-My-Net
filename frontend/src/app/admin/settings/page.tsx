@@ -36,14 +36,14 @@ export default function SettingsPage() {
         // M-Pesa Credentials
         mpesa_consumer_key: "",
         mpesa_consumer_secret: "",
-        mpesa_shortcode: "997960",
+        mpesa_shortcode: "",
         mpesa_passkey: "",
         mpesa_callback_url: "",
         mpesa_initiator_name: "",
         mpesa_initiator_password: "",
-        bank_account_number: "0010529",
+        bank_account_number: "",
         // PayHero Integration
-        payhero_channel_id: "13240",
+        payhero_channel_id: "",
         payhero_api_key: "",
         payhero_api_secret: "",
         preferred_gateway: "payhero",
@@ -248,12 +248,12 @@ export default function SettingsPage() {
                                         <div>
                                             <div className="flex items-center gap-2">
                                                 <h3 className="text-lg font-black text-slate-800">Pay Hero Kenya Integration</h3>
-                                                <span className="px-2.5 py-0.5 bg-emerald-600 text-white rounded-full text-[10px] font-black uppercase tracking-wider">
-                                                    Active Channel: 13240
+                                                <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${settings.payhero_channel_id ? "bg-emerald-600 text-white" : "bg-amber-500 text-white"}`}>
+                                                    {settings.payhero_channel_id ? `Active Channel: ${settings.payhero_channel_id}` : "Channel Not Set"}
                                                 </span>
                                             </div>
                                             <p className="text-xs text-slate-500 mt-0.5">
-                                                Direct connection to your Bank Paybill <strong>997960</strong> (Picnic Technologies). Funds credit directly into your bank.
+                                                Enter your assigned PayHero Channel ID so customer M-Pesa payments settle directly into your Paybill or Till.
                                             </p>
                                         </div>
                                         <a
@@ -271,9 +271,9 @@ export default function SettingsPage() {
                                             <label className="text-xs font-black text-slate-600 uppercase tracking-widest">PayHero Channel ID</label>
                                             <input
                                                 type="text"
-                                                value={settings.payhero_channel_id || "13240"}
+                                                value={settings.payhero_channel_id || ""}
                                                 onChange={(e) => setSettings({ ...settings, payhero_channel_id: e.target.value })}
-                                                placeholder="e.g. 13240"
+                                                placeholder="e.g. 16038"
                                                 className="w-full px-4 py-3 rounded-xl bg-white border border-emerald-200 focus:ring-2 focus:ring-emerald-500/20 outline-none font-bold text-slate-800"
                                             />
                                         </div>
@@ -285,7 +285,7 @@ export default function SettingsPage() {
                                                 onChange={(e) => setSettings({ ...settings, preferred_gateway: e.target.value })}
                                                 className="w-full px-4 py-3 rounded-xl bg-white border border-emerald-200 focus:ring-2 focus:ring-emerald-500/20 outline-none font-bold text-slate-800"
                                             >
-                                                <option value="payhero">PayHero Kenya (Bank Paybill 997960)</option>
+                                                <option value="payhero">PayHero Kenya (M-Pesa Paybill / Till)</option>
                                                 <option value="mpesa">Safaricom Daraja API</option>
                                                 <option value="both">Dual-Rail (Both Gateways)</option>
                                             </select>
@@ -518,7 +518,7 @@ export default function SettingsPage() {
                                         <Shield className="text-amber-600 mt-1" size={20} />
                                         <div>
                                             <p className="font-bold text-amber-800 text-sm">Access Restricted</p>
-                                            <p className="text-xs text-amber-700 font-medium mt-1">Only authorized emails (muneneoscar599@gmail.com) can access this hub.</p>
+                                            <p className="text-xs text-amber-700 font-medium mt-1">Only authorized ISP administrators can access this hub.</p>
                                         </div>
                                     </div>
                                 </div>
