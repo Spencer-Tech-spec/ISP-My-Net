@@ -188,8 +188,12 @@ export default function NetworkPage() {
                 .from("hotspot_packages")
                 .select("*")
                 .order("price", { ascending: true });
+            const scopedRouterIds = new Set(scopedRouters.map((r: any) => String(r.id)));
             const scopedPackages = (!isSuperAdmin && ispId)
-                ? (pkgData || []).filter((p: any) => p.isp_id && String(p.isp_id) === String(ispId))
+                ? (pkgData || []).filter((p: any) =>
+                    (p.isp_id && String(p.isp_id) === String(ispId)) ||
+                    (!p.isp_id && p.router_id && scopedRouterIds.has(String(p.router_id)))
+                )
                 : (pkgData || []);
             
             if (scopedPackages.length > 0) {

@@ -25,11 +25,6 @@ export async function GET(request: Request) {
         const supabaseAdmin = getAdminClient();
         let routerInfo: any = null;
 
-        let query = supabaseAdmin.from("hotspot_packages").select("*");
-        if (activeOnly) {
-            query = query.eq("is_active", true);
-        }
-
         if (routerId) {
             const { data: rData } = await supabaseAdmin
                 .from("mikrotik_routers")
@@ -37,17 +32,44 @@ export async function GET(request: Request) {
                 .eq("id", routerId)
                 .maybeSingle();
             routerInfo = rData || null;
-
-            if (routerInfo?.isp_id) {
-                query = query
-                    .eq("isp_id", routerInfo.isp_id)
-                    .or(`router_id.eq.${routerId},router_id.is.null`);
-            } else {
-                query = query.eq("router_id", routerId);
-            }
         }
 
-        const { data, error } = await query.order("price", { ascending: true });
+        const buildBaseQuery = () => {
+            let q = supabaseAdmin.from("hotspot_packages").select("*");
+            if (activeOnly) q = q.eq("is_active", true);
+            return q;
+        };
+
+        let data: any[] | null = null;
+        let error: any = null;
+
+        if (routerId && routerInfo?.isp_id) {
+            const res = await buildBaseQuery()
+                .eq("isp_id", routerInfo.isp_id)
+                .or(`router_id.eq.${routerId},router_id.is.null`)
+                .order("price", { ascending: true });
+            data = res.data;
+            error = res.error;
+
+            // Fallback if hotspot_packages.isp_id column doesn't exist yet
+            if (error && error.message?.includes("isp_id")) {
+                const fb = await buildBaseQuery()
+                    .eq("router_id", routerId)
+                    .order("price", { ascending: true });
+                data = fb.data;
+                error = fb.error;
+            }
+        } else if (routerId) {
+            const res = await buildBaseQuery()
+                .eq("router_id", routerId)
+                .order("price", { ascending: true });
+            data = res.data;
+            error = res.error;
+        } else {
+            const res = await buildBaseQuery().order("price", { ascending: true });
+            data = res.data;
+            error = res.error;
+        }
 
         if (error) {
             return NextResponse.json({ error: error.message }, { status: 500 });
@@ -98,11 +120,22 @@ export async function POST(request: Request) {
         }
 
         const supabaseAdmin = getAdminClient();
-        const { data, error } = await supabaseAdmin
+        let { data, error } = await supabaseAdmin
             .from("hotspot_packages")
             .insert(payload)
             .select()
             .single();
+
+        if (error && error.message?.includes("isp_id") && payload.isp_id !== undefined) {
+            const { isp_id: _dropped, ...fallbackPayload } = payload;
+            const fb = await supabaseAdmin
+                .from("hotspot_packages")
+                .insert(fallbackPayload)
+                .select()
+                .single();
+            data = fb.data;
+            error = fb.error;
+        }
 
         if (error) {
             console.error("Error creating package via admin:", error);
