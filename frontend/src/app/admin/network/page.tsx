@@ -462,7 +462,13 @@ export default function NetworkPage() {
 
             // 2. Direct Supabase fallback
             if (!savedPackage) {
-                const { data, error } = await supabase.from("hotspot_packages").insert(payload).select().single();
+                let { data, error } = await supabase.from("hotspot_packages").insert(payload).select().single();
+                if (error && error.message?.includes("isp_id") && payload.isp_id !== undefined) {
+                    const { isp_id: _dropped, ...fallbackPayload } = payload;
+                    const fb = await supabase.from("hotspot_packages").insert(fallbackPayload).select().single();
+                    data = fb.data;
+                    error = fb.error;
+                }
                 if (error) throw error;
                 savedPackage = data;
             }
