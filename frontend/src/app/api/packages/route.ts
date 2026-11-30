@@ -15,17 +15,36 @@ function getAdminClient() {
     });
 }
 
-// GET: Fetch all hotspot packages
+// GET: Fetch hotspot packages (strictly scoped by router_id's ISP when router_id is provided)
 export async function GET(request: Request) {
     try {
         const { searchParams } = new URL(request.url);
         const routerId = searchParams.get("router_id");
+        const activeOnly = searchParams.get("active_only") === "true";
 
         const supabaseAdmin = getAdminClient();
+        let routerInfo: any = null;
+
         let query = supabaseAdmin.from("hotspot_packages").select("*");
+        if (activeOnly) {
+            query = query.eq("is_active", true);
+        }
 
         if (routerId) {
-            query = query.or(`router_id.eq.${routerId},router_id.is.null`);
+            const { data: rData } = await supabaseAdmin
+                .from("mikrotik_routers")
+                .select("*")
+                .eq("id", routerId)
+                .maybeSingle();
+            routerInfo = rData || null;
+
+            if (routerInfo?.isp_id) {
+                query = query
+                    .eq("isp_id", routerInfo.isp_id)
+                    .or(`router_id.eq.${routerId},router_id.is.null`);
+            } else {
+                query = query.eq("router_id", routerId);
+            }
         }
 
         const { data, error } = await query.order("price", { ascending: true });
@@ -33,7 +52,7 @@ export async function GET(request: Request) {
         if (error) {
             return NextResponse.json({ error: error.message }, { status: 500 });
         }
-        return NextResponse.json({ packages: data || [] });
+        return NextResponse.json({ router: routerInfo, packages: data || [] });
     } catch (err: any) {
         return NextResponse.json({ error: err.message || "Internal server error" }, { status: 500 });
     }
@@ -52,6 +71,7 @@ export async function POST(request: Request) {
             data_limit_mb = 0,
             device_limit = 1,
             router_id = null,
+            isp_id = null,
             is_active = true,
         } = body;
 
@@ -73,6 +93,9 @@ export async function POST(request: Request) {
             is_active: is_active !== false,
             router_id: router_id ? Number(router_id) : null,
         };
+        if (isp_id) {
+            payload.isp_id = isp_id;
+        }
 
         const supabaseAdmin = getAdminClient();
         const { data, error } = await supabaseAdmin

@@ -86,32 +86,52 @@ function HotspotPortalContent() {
         const fetchPortalData = async () => {
             setLoading(true);
             try {
-                // 1. Fetch Router Details if router ID is provided
-                let fetchedRouter: any = null;
-                if (routerId) {
-                    const { data: rData } = await supabase
-                        .from("mikrotik_routers")
-                        .select("*")
-                        .eq("id", routerId)
-                        .single();
-                    if (rData) {
-                        fetchedRouter = rData;
-                        setRouterInfo(rData);
+                // 1. Fetch Router & Packages via server-side API (bypasses anon RLS and enforces ISP scoping)
+                let pData: any[] | null = null;
+                try {
+                    const url = routerId
+                        ? `/api/packages?router_id=${encodeURIComponent(routerId)}&active_only=true`
+                        : `/api/packages?active_only=true`;
+                    const res = await fetch(url);
+                    if (res.ok) {
+                        const json = await res.json();
+                        if (json.router) setRouterInfo(json.router);
+                        if (Array.isArray(json.packages)) {
+                            pData = json.packages;
+                        }
                     }
+                } catch (apiErr) {
+                    console.warn("Server /api/packages fetch fallback:", apiErr);
                 }
 
-                // 2. Fetch Packages scoped strictly to this router & its ISP
-                let query = supabase.from("hotspot_packages").select("*").eq("is_active", true);
-                if (routerId) {
-                    if (fetchedRouter?.isp_id) {
-                        query = query
-                            .eq("isp_id", fetchedRouter.isp_id)
-                            .or(`router_id.eq.${routerId},router_id.is.null`);
-                    } else {
-                        query = query.eq("router_id", routerId);
+                // Fallback to direct Supabase query if API route failed
+                if (!pData) {
+                    let fetchedRouter: any = null;
+                    if (routerId) {
+                        const { data: rData } = await supabase
+                            .from("mikrotik_routers")
+                            .select("*")
+                            .eq("id", routerId)
+                            .single();
+                        if (rData) {
+                            fetchedRouter = rData;
+                            setRouterInfo(rData);
+                        }
                     }
+
+                    let query = supabase.from("hotspot_packages").select("*").eq("is_active", true);
+                    if (routerId) {
+                        if (fetchedRouter?.isp_id) {
+                            query = query
+                                .eq("isp_id", fetchedRouter.isp_id)
+                                .or(`router_id.eq.${routerId},router_id.is.null`);
+                        } else {
+                            query = query.eq("router_id", routerId);
+                        }
+                    }
+                    const { data: sbData } = await query.order("price", { ascending: true });
+                    pData = sbData;
                 }
-                const { data: pData } = await query.order("price", { ascending: true });
 
                 if (pData && pData.length > 0) {
                     setPackages(pData);
