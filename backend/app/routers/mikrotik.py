@@ -273,8 +273,11 @@ async def generate_router_script(router_id: int):
 /ip dns set allow-remote-requests=yes
 /ip dhcp-server network set [find address="10.5.50.0/24"] dns-server=10.5.50.1
 
-# 3. Configure Hotspot Server Profile — redirect to Cloud Portal
-/ip hotspot profile set [find] dns-name="" login-by=http-chap,http-pap,cookie use-radius=no login-url="{portal_url}"
+# 3. Configure Hotspot Server Profile & Update login.html to redirect to Cloud Portal
+/ip hotspot profile set [find] dns-name="" login-by=http-chap,http-pap,cookie use-radius=no
+:local loginHtml "<html><head><meta http-equiv=\\"refresh\\" content=\\"0; url={portal_url}&hs-name={router_name}&link-login=\\$(link-login-esc)&mac=\\$(mac-esc)\\"></head><body>Redirecting to WiFi Portal...</body></html>"
+:if ([:len [/file find name="hotspot/login.html"]] > 0) do={{ /file set [find name="hotspot/login.html"] contents=$loginHtml }}
+:if ([:len [/file find name="flash/hotspot/login.html"]] > 0) do={{ /file set [find name="flash/hotspot/login.html"] contents=$loginHtml }}
 
 # 4. Allow Walled Garden Access for Cloud Portal, Backend, Supabase & PayHero
 /ip hotspot walled-garden
