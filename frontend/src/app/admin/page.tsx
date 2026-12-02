@@ -54,8 +54,11 @@ export default function AdminDashboard() {
         try {
             const { isSuperAdmin, ispId } = await getClientTenantContext(supabase);
 
-            // 1. Fetch subscriber count scoped to ISP
-            let profQuery = supabase.from("profiles").select("*", { count: "exact", head: true });
+            // 1. Fetch subscriber count scoped to ISP (excluding admin/staff)
+            let profQuery = supabase
+                .from("profiles")
+                .select("*", { count: "exact", head: true })
+                .not("role", "in", '("owner","admin","super_admin","staff","technician")');
             if (!isSuperAdmin && ispId) profQuery = profQuery.eq("isp_id", ispId);
             const { count: userCount } = await profQuery;
 
@@ -231,108 +234,65 @@ export default function AdminDashboard() {
                 </div>
             </div>
 
-            {/* ─── 1. Real Financial Metric Cards ────────────────────────────── */}
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
-                {/* Card 1: Total Collections (Green) */}
-                <div className="relative overflow-hidden rounded-3xl p-6 bg-gradient-to-br from-emerald-600 to-teal-700 text-white shadow-lg shadow-emerald-600/20">
-                    <div className="flex items-center justify-between">
-                        <span className="text-xs font-black tracking-wider uppercase text-emerald-200">
-                            Total Collected
-                        </span>
-                        <div className="p-2.5 rounded-2xl bg-white/15 backdrop-blur-sm">
-                            <CreditCard size={20} className="text-white" />
-                        </div>
-                    </div>
-                    <div className="mt-4">
-                        <div className="text-3xl font-black tracking-tight">
-                            KES {grossRevenue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                        </div>
-                        <div className="flex items-center gap-1.5 text-xs text-emerald-100 font-medium mt-1">
-                            <span>Real Collections This Month</span>
-                        </div>
-                    </div>
-                    <div className="mt-4 pt-3 border-t border-white/15 flex items-center justify-between text-xs text-emerald-100">
-                        <span>Payment Gateways</span>
-                        <span className="font-semibold text-white">Live Verified</span>
-                    </div>
+            {/* ─── 1. Clean SaaS Financial KPI Strip ────────────────────────── */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 bg-white rounded-2xl border border-slate-200 divide-y lg:divide-y-0 lg:divide-x divide-slate-100 shadow-xs">
+                <div className="p-5">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">AMOUNT RECEIVED</p>
+                    <p className="text-2xl font-black text-slate-900 mt-1">
+                        Ksh {grossRevenue.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                    </p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                        Hotspot Ksh {liveStats.hotspotRev.toLocaleString()} · PPPoE Ksh {liveStats.pppoeRev.toLocaleString()}
+                    </p>
                 </div>
-
-                {/* Card 2: PPPoE Revenue (Blue) */}
-                <div className="relative overflow-hidden rounded-3xl p-6 bg-gradient-to-br from-blue-600 to-indigo-700 text-white shadow-lg shadow-blue-600/20">
-                    <div className="flex items-center justify-between">
-                        <span className="text-xs font-black tracking-wider uppercase text-blue-200">
-                            PPPoE Fiber Revenue
-                        </span>
-                        <div className="p-2.5 rounded-2xl bg-white/15 backdrop-blur-sm">
-                            <Activity size={20} className="text-white" />
-                        </div>
-                    </div>
-                    <div className="mt-4">
-                        <div className="text-3xl font-black tracking-tight">
-                            KES {liveStats.pppoeRev.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                        </div>
-                        <div className="flex items-center gap-1.5 text-xs text-blue-100 font-medium mt-1">
-                            <span className="font-bold text-white">{liveStats.totalUsers}</span> Enrolled Clients
-                        </div>
-                    </div>
-                    <div className="mt-4 pt-3 border-t border-white/15 flex items-center justify-between text-xs text-blue-100">
-                        <span>Home & Business Broadband</span>
-                        <Link href="/admin/users" className="font-bold text-white underline hover:text-blue-200">
-                            Manage Clients →
-                        </Link>
-                    </div>
+                <div className="p-5">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">TO PAY PLATFORM (3%)</p>
+                    <p className="text-2xl font-black text-slate-900 mt-1">
+                        Ksh {platformFee3Percent.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </p>
+                    <Link href="/billing" className="text-[11px] font-bold text-blue-600 hover:underline mt-0.5 inline-block">
+                        Settle platform fee &rarr;
+                    </Link>
                 </div>
-
-                {/* Card 3: Hotspot Revenue (Orange/Amber) */}
-                <div className="relative overflow-hidden rounded-3xl p-6 bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow-lg shadow-orange-500/20">
-                    <div className="flex items-center justify-between">
-                        <span className="text-xs font-black tracking-wider uppercase text-amber-200">
-                            Hotspot Vouchers
-                        </span>
-                        <div className="p-2.5 rounded-2xl bg-white/15 backdrop-blur-sm">
-                            <Wifi size={20} className="text-white" />
-                        </div>
-                    </div>
-                    <div className="mt-4">
-                        <div className="text-3xl font-black tracking-tight">
-                            KES {liveStats.hotspotRev.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                        </div>
-                        <div className="flex items-center gap-1.5 text-xs text-amber-100 font-medium mt-1">
-                            <span>Voucher Sales</span>
-                        </div>
-                    </div>
-                    <div className="mt-4 pt-3 border-t border-white/15 flex items-center justify-between text-xs text-amber-100">
-                        <span>MikroTik Hotspot Gateways</span>
-                        <Link href="/hotspot" className="font-bold text-white underline hover:text-amber-200">
-                            Hotspot Portal →
-                        </Link>
-                    </div>
+                <div className="p-5">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">NET EARNINGS (97%)</p>
+                    <p className="text-2xl font-black text-emerald-600 mt-1">
+                        Ksh {(grossRevenue - platformFee3Percent).toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                    </p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">direct to your Paybill / Till</p>
                 </div>
+                <div className="p-5">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">ACTIVE SUBSCRIBERS</p>
+                    <p className="text-2xl font-black text-slate-900 mt-1">{liveStats.active}</p>
+                    <Link href="/admin/users" className="text-[11px] font-bold text-blue-600 hover:underline mt-0.5 inline-block">
+                        View subscribers &rarr;
+                    </Link>
+                </div>
+            </div>
 
-                {/* Card 4: Platform Fee 3% (Violet) */}
-                <div className="relative overflow-hidden rounded-3xl p-6 bg-gradient-to-br from-violet-600 to-purple-800 text-white shadow-lg shadow-purple-600/20">
-                    <div className="flex items-center justify-between">
-                        <span className="text-xs font-black tracking-wider uppercase text-purple-200">
-                            Platform Fee (3%)
-                        </span>
-                        <div className="p-2.5 rounded-2xl bg-white/15 backdrop-blur-sm">
-                            <Percent size={20} className="text-white" />
-                        </div>
-                    </div>
-                    <div className="mt-4">
-                        <div className="text-3xl font-black tracking-tight">
-                            KES {platformFee3Percent.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                        </div>
-                        <div className="flex items-center gap-1.5 text-xs text-purple-100 font-medium mt-1">
-                            <span className="font-bold text-white">Pure 3%</span> Revenue Model
-                        </div>
-                    </div>
-                    <div className="mt-4 pt-3 border-t border-white/15 flex items-center justify-between text-xs text-purple-100">
-                        <span>Status: Good Standing</span>
-                        <Link href="/billing" className="font-bold text-white underline hover:text-purple-200">
-                            Test / Pay →
-                        </Link>
-                    </div>
+            {/* ─── Revenue Received vs Platform Commission Bar ──────────────── */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                        REVENUE &amp; COMMISSION BREAKDOWN
+                    </p>
+                    <span className="text-sm font-black text-blue-600">
+                        Ksh {(grossRevenue - platformFee3Percent).toLocaleString(undefined, { maximumFractionDigits: 0 })} <span className="text-xs font-medium text-slate-400">net ahead</span>
+                    </span>
+                </div>
+                <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden flex">
+                    <div className="bg-slate-900 h-full" style={{ width: "3%" }} />
+                    <div className="bg-blue-600 h-full" style={{ width: "97%" }} />
+                </div>
+                <div className="flex flex-wrap items-center justify-between text-xs font-semibold text-slate-600">
+                    <span className="flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-slate-900" />
+                        Amount to Pay Platform (3%): <strong className="text-slate-900">Ksh {platformFee3Percent.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-blue-600" />
+                        Total Received: <strong className="text-slate-900">Ksh {grossRevenue.toLocaleString()}</strong>
+                    </span>
                 </div>
             </div>
 

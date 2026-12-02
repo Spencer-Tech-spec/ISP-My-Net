@@ -1,10 +1,9 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
+import Link from "next/link";
 import {
     Search,
-    Filter,
-    MoreHorizontal,
     UserPlus,
     Mail,
     Phone,
@@ -16,7 +15,9 @@ import {
     Loader2,
     MapPin,
     CreditCard,
-    User
+    User,
+    ExternalLink,
+    RefreshCw,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase";
 import { getClientTenantContext } from "@/utils/tenant";
@@ -32,6 +33,12 @@ interface Subscriber {
     address?: string;
     id_number?: string;
     created_at?: string;
+    expiry_date?: string | null;
+    last_online?: string | null;
+    is_online?: boolean;
+    record_type?: string;
+    mac_address?: string | null;
+    router_name?: string;
     [key: string]: any;
 }
 
@@ -39,12 +46,64 @@ const EMPTY_FORM: Omit<Subscriber, "id"> = {
     full_name: "",
     email: "",
     phone: "",
-    plan: "Basic",
+    plan: "Home 10 Mbps",
     status: "Active",
     username: "",
     address: "",
     id_number: "",
+    connection_type: "pppoe",
+    pppoe_password: "",
+    expiry_date: "",
 };
+
+const AVATAR_COLORS = [
+    "bg-teal-600",
+    "bg-indigo-600",
+    "bg-emerald-600",
+    "bg-amber-600",
+    "bg-rose-600",
+    "bg-sky-600",
+    "bg-violet-600",
+];
+
+function getAvatarColor(seed: string) {
+    let hash = 0;
+    for (let i = 0; i < seed.length; i++) hash = seed.charCodeAt(i) + ((hash << 5) - hash);
+    return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
+}
+
+function formatExpiry(expiry?: string | null) {
+    if (!expiry) return { label: "No expiry", sub: "Unlimited / manual", tone: "text-slate-500" };
+    const exp = new Date(expiry);
+    if (isNaN(exp.getTime())) return { label: "—", sub: "", tone: "text-slate-400" };
+    const now = new Date();
+    const diffMs = exp.getTime() - now.getTime();
+    const diffDays = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+    const dateStr = exp.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+    const timeStr = exp.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+
+    if (diffMs <= 0) {
+        return { label: "Expired", sub: `${dateStr} ${timeStr}`, tone: "text-rose-600 font-bold" };
+    }
+    if (exp.toDateString() === now.toDateString()) {
+        return { label: "Expires today", sub: timeStr, tone: "text-amber-600 font-bold" };
+    }
+    if (diffDays <= 7) {
+        return { label: `In ${diffDays} day${diffDays === 1 ? "" : "s"}`, sub: dateStr, tone: "text-slate-800 font-semibold" };
+    }
+    return { label: dateStr, sub: timeStr, tone: "text-slate-700 font-medium" };
+}
+
+function formatLastOnline(last?: string | null) {
+    if (!last) return "Never";
+    const dt = new Date(last);
+    if (isNaN(dt.getTime())) return "—";
+    const now = new Date();
+    if (dt.toDateString() === now.toDateString()) {
+        return `Today ${dt.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+    }
+    return dt.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+}
 
 export default function SubscribersPage() {
     const [users, setUsers] = useState<Subscriber[]>([]);
@@ -61,6 +120,7 @@ export default function SubscribersPage() {
     const [addError, setAddError] = useState<string | null>(null);
     const [successMsg, setSuccessMsg] = useState<string | null>(null);
     const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+    const [typeFilter, setTypeFilter] = useState<"all" | "hotspot" | "pppoe">("all");
 
     // Fetch via server route (bypasses RLS)
     const fetchUsers = useCallback(async () => {
@@ -224,12 +284,42 @@ export default function SubscribersPage() {
         }
     };
 
+    const now = new Date();
+    const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const inSevenDays = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+    const monthAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+
+    const onlineCount = users.filter((u) => u.is_online).length;
+    const expiringSoonCount = users.filter((u) => {
+        if (!u.expiry_date) return false;
+        const exp = new Date(u.expiry_date);
+        return exp > now && exp <= inSevenDays;
+    }).length;
+    const newThisWeekCount = users.filter((u) => u.created_at && new Date(u.created_at) >= weekAgo).length;
+    const atRiskCount = users.filter((u) => {
+        if (String(u.status || "").toLowerCase() === "expired") return true;
+        if (u.last_online && new Date(u.last_online) < monthAgo) return true;
+        return false;
+    }).length;
+    const hotspotCount = users.filter((u) => u.record_type === "hotspot").length;
+    const pppoeCount = users.filter((u) => u.record_type !== "hotspot" && u.record_type !== "isp").length;
+
     const filteredUsers = users.filter(user => {
         if (!user) return false;
-        const nameMatch = (user.full_name || "").toLowerCase().includes(searchTerm.toLowerCase());
-        const emailMatch = (user.email || "").toLowerCase().includes(searchTerm.toLowerCase());
-        const phoneMatch = (user.phone || "").toLowerCase().includes(searchTerm.toLowerCase());
-        return nameMatch || emailMatch || phoneMatch;
+        if (!isSuperAdmin && typeFilter !== "all") {
+            if (typeFilter === "hotspot" && user.record_type !== "hotspot") return false;
+            if (typeFilter === "pppoe" && user.record_type === "hotspot") return false;
+        }
+        const q = searchTerm.toLowerCase();
+        if (!q) return true;
+        return (
+            (user.full_name || "").toLowerCase().includes(q) ||
+            (user.username || "").toLowerCase().includes(q) ||
+            (user.email || "").toLowerCase().includes(q) ||
+            (user.phone || "").toLowerCase().includes(q) ||
+            (user.mac_address || "").toLowerCase().includes(q) ||
+            (user.plan || "").toLowerCase().includes(q)
+        );
     });
 
     return (
@@ -268,135 +358,232 @@ export default function SubscribersPage() {
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                 <div>
                     <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">
-                        {isSuperAdmin ? "Registered ISPs" : "Subscriber Management"}
+                        {isSuperAdmin ? "Registered ISPs" : "Subscribers"}
                     </h2>
                     <p className="text-slate-500 text-sm">
                         {isSuperAdmin
                             ? "All ISPs registered to use your platform."
-                            : "Monitor and manage users connected to your network."}
+                            : "Hotspot and PPPoE users connected to your network."}
                     </p>
                 </div>
-                <button
-                    id="btn-add-subscriber"
-                    onClick={() => {
-                        setNewSub(EMPTY_FORM);
-                        setAddError(null);
-                        setShowAddModal(true);
-                    }}
-                    className="flex items-center gap-2 px-5 py-2.5 bg-blue-600 text-white rounded-xl font-bold text-sm hover:bg-blue-700 transition-all shadow-lg shadow-blue-500/20 active:scale-95"
-                >
-                    <UserPlus size={18} />
-                    Add New Subscriber
-                </button>
-            </div>
-
-            {/* Toolbar */}
-            <div className="flex flex-col sm:flex-row items-center gap-4 bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">
-                <div className="relative flex-1 w-full">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-                    <input
-                        type="text"
-                        placeholder="Search by name or email..."
-                        className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-100 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 transition-all"
-                        value={searchTerm}
-                        onChange={(e) => setSearchTerm(e.target.value)}
-                    />
-                </div>
-                <div className="flex items-center gap-2 w-full sm:w-auto">
-                    <button className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-50 transition-all">
-                        <Filter size={16} />
-                        Filter
+                <div className="flex items-center gap-2">
+                    <button
+                        onClick={fetchUsers}
+                        className="p-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600"
+                        title="Refresh Subscribers"
+                    >
+                        <RefreshCw size={16} />
+                    </button>
+                    <button
+                        id="btn-add-subscriber"
+                        onClick={() => {
+                            setNewSub(EMPTY_FORM);
+                            setAddError(null);
+                            setShowAddModal(true);
+                        }}
+                        className="flex items-center gap-2 px-5 py-2.5 bg-blue-600 text-white rounded-xl font-bold text-sm hover:bg-blue-700 transition-all shadow-lg shadow-blue-500/20 active:scale-95"
+                    >
+                        <UserPlus size={18} />
+                        {isSuperAdmin ? "Add ISP" : "Add Subscriber"}
                     </button>
                 </div>
             </div>
 
+            {/* 5-KPI Summary Strip (for ISP Owners) */}
+            {!isSuperAdmin && (
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 bg-white rounded-2xl border border-slate-200 divide-y sm:divide-y-0 sm:divide-x divide-slate-100 shadow-xs">
+                    <div className="p-4">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">ALL USERS</p>
+                        <p className="text-2xl font-black text-slate-900 mt-1">{users.length}</p>
+                        <p className="text-[11px] text-slate-400 mt-0.5">across your network</p>
+                    </div>
+                    <div className="p-4">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">EXPIRING IN 7 DAYS</p>
+                        <p className="text-2xl font-black text-slate-900 mt-1">{expiringSoonCount}</p>
+                        <p className="text-[11px] text-slate-400 mt-0.5">ending in the next week</p>
+                    </div>
+                    <div className="p-4">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">ONLINE</p>
+                        <p className="text-2xl font-black text-emerald-600 mt-1">{onlineCount}</p>
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                            {users.length ? Math.round((onlineCount / users.length) * 100) : 0}% connected right now
+                        </p>
+                    </div>
+                    <div className="p-4">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">NEW THIS WEEK</p>
+                        <p className="text-2xl font-black text-slate-900 mt-1">{newThisWeekCount}</p>
+                        <p className="text-[11px] text-slate-400 mt-0.5">joined in last 7 days</p>
+                    </div>
+                    <div className="p-4">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">AT RISK</p>
+                        <p className="text-2xl font-black text-blue-600 mt-1">{atRiskCount}</p>
+                        <p className="text-[11px] text-slate-400 mt-0.5">expired or inactive</p>
+                    </div>
+                </div>
+            )}
+
+            {/* Toolbar: Filter Pills + Search */}
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+                {!isSuperAdmin && (
+                    <div className="flex items-center gap-1.5 bg-white p-1 rounded-full border border-slate-200 w-fit">
+                        <button
+                            onClick={() => setTypeFilter("all")}
+                            className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition ${typeFilter === "all" ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`}
+                        >
+                            All <span className="opacity-70 ml-1">{users.length}</span>
+                        </button>
+                        <button
+                            onClick={() => setTypeFilter("hotspot")}
+                            className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition ${typeFilter === "hotspot" ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`}
+                        >
+                            Hotspot <span className="opacity-70 ml-1">{hotspotCount}</span>
+                        </button>
+                        <button
+                            onClick={() => setTypeFilter("pppoe")}
+                            className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition ${typeFilter === "pppoe" ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`}
+                        >
+                            PPPoE <span className="opacity-70 ml-1">{pppoeCount}</span>
+                        </button>
+                    </div>
+                )}
+                <div className="relative flex-1 max-w-md">
+                    <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
+                    <input
+                        type="text"
+                        placeholder="Search name, phone, voucher, MAC..."
+                        className="w-full pl-10 pr-4 py-2 bg-white border border-slate-200 rounded-full text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/20 transition-all"
+                        value={searchTerm}
+                        onChange={(e) => setSearchTerm(e.target.value)}
+                    />
+                </div>
+            </div>
+
             {/* Users Table */}
-            <div className="bg-white rounded-3xl border border-slate-100 shadow-xl overflow-hidden">
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
                 <div className="overflow-x-auto">
                     <table className="w-full text-left">
-                        <thead className="bg-slate-50/50 text-slate-500 text-xs uppercase tracking-wider font-bold border-b border-slate-100">
+                        <thead className="bg-slate-50/70 text-slate-400 text-[11px] uppercase tracking-wider font-bold border-b border-slate-100">
                             <tr>
-                                <th className="px-6 py-5">Internal ID</th>
-                                <th className="px-6 py-5">Full Name & Email</th>
-                                <th className="px-6 py-5">Phone Number</th>
-                                <th className="px-6 py-5">Plan</th>
-                                <th className="px-6 py-5">Status</th>
-                                <th className="px-6 py-5 text-right">Actions</th>
+                                <th className="px-5 py-3.5">{isSuperAdmin ? "ISP / Company" : "Subscriber"}</th>
+                                <th className="px-5 py-3.5">Phone &amp; Email</th>
+                                <th className="px-5 py-3.5">Plan</th>
+                                <th className="px-5 py-3.5">{isSuperAdmin ? "Status" : "Expiry"}</th>
+                                {!isSuperAdmin && <th className="px-5 py-3.5">Last Online</th>}
+                                <th className="px-5 py-3.5 text-right">Actions</th>
                             </tr>
                         </thead>
-                        <tbody className="divide-y divide-slate-50">
+                        <tbody className="divide-y divide-slate-100 text-xs">
                             {loading ? (
                                 [1, 2, 3].map(i => (
                                     <tr key={i} className="animate-pulse">
-                                        <td colSpan={6} className="px-6 py-8 h-16 bg-slate-50/20"></td>
+                                        <td colSpan={6} className="px-6 py-6 h-14 bg-slate-50/20"></td>
                                     </tr>
                                 ))
                             ) : filteredUsers.length > 0 ? (
-                                filteredUsers.map((user) => (
-                                    <tr key={user.id} className="hover:bg-slate-50/50 transition-colors group">
-                                        <td className="px-6 py-4">
-                                            <span className="font-mono text-xs text-slate-400">#USR-{user.id?.toString().substring(0, 4) || "????"}</span>
-                                        </td>
-                                        <td className="px-6 py-4">
-                                            <div className="flex items-center gap-3">
-                                                <div className="w-10 h-10 rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white font-bold text-sm shadow-sm group-hover:scale-110 transition-transform uppercase">
-                                                    {(user.full_name || user.username || "U").charAt(0)}
-                                                </div>
-                                                <div>
-                                                    <p className="font-bold text-slate-800">{user.full_name || user.username || "Unknown Guest"}</p>
-                                                    <div className="flex items-center gap-1.5 text-xs text-slate-500 mt-0.5">
-                                                        <Mail size={12} />
-                                                        {user.email || "No email provided"}
+                                filteredUsers.map((user) => {
+                                    const exp = formatExpiry(user.expiry_date);
+                                    const displayName = user.username || user.full_name || "Subscriber";
+                                    const initials = displayName.slice(0, 2).toUpperCase();
+                                    return (
+                                        <tr key={user.id} className="hover:bg-slate-50/70 transition-colors group">
+                                            <td className="px-5 py-3.5">
+                                                <div className="flex items-center gap-3">
+                                                    <div className={`w-8 h-8 rounded-full ${getAvatarColor(displayName)} flex items-center justify-center text-white font-bold text-[11px] shrink-0`}>
+                                                        {initials}
+                                                    </div>
+                                                    <div>
+                                                        {isSuperAdmin ? (
+                                                            <p className="font-bold text-slate-900">{user.full_name || "Unnamed ISP"}</p>
+                                                        ) : (
+                                                            <Link
+                                                                href={`/admin/users/${encodeURIComponent(user.id)}`}
+                                                                className="font-bold text-slate-900 hover:text-blue-600 transition-colors"
+                                                            >
+                                                                {displayName}
+                                                            </Link>
+                                                        )}
+                                                        {!isSuperAdmin && user.full_name && user.full_name !== displayName && (
+                                                            <p className="text-[11px] text-slate-400">{user.full_name}</p>
+                                                        )}
                                                     </div>
                                                 </div>
-                                            </div>
-                                        </td>
-                                        <td className="px-6 py-4">
-                                            <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-700">
-                                                <Phone size={14} className="text-slate-400" />
-                                                {user.phone || "N/A"}
-                                            </div>
-                                        </td>
-                                        <td className="px-6 py-4">
-                                            <span className={`px-2.5 py-1 rounded-lg text-xs font-bold ${user.plan === "Diamond" ? "bg-purple-50 text-purple-600" :
-                                                user.plan === "Gold" ? "bg-amber-50 text-amber-600" : "bg-blue-50 text-blue-600"
-                                                }`}>
-                                                {user.plan || "Standard"}
-                                            </span>
-                                        </td>
-                                        <td className="px-6 py-4">
-                                            <button 
-                                                onClick={() => handleToggleStatus(user)}
-                                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border transition-all hover:scale-105 active:scale-95 ${user.status?.toLowerCase() === "active"
-                                                    ? "bg-emerald-50 text-emerald-600 border-emerald-100"
-                                                    : "bg-rose-50 text-rose-600 border-rose-100"
-                                                    }`}>
-                                                <span className={`w-1.5 h-1.5 rounded-full ${user.status?.toLowerCase() === "active" ? "bg-emerald-500" : "bg-rose-500"}`}></span>
-                                                {user.status || "Inactive"}
-                                            </button>
-                                        </td>
-                                        <td className="px-6 py-4 text-right">
-                                            <div className="flex items-center justify-end gap-2">
-                                                <button 
-                                                    onClick={() => setEditingUser(user)}
-                                                    className="p-2 hover:bg-white rounded-lg border border-transparent hover:border-slate-200 text-slate-400 hover:text-blue-600 transition-all" title="Edit User">
-                                                    <Edit2 size={16} />
-                                                </button>
-                                                <button 
-                                                    onClick={() => handleDelete(user.id)}
-                                                    className="p-2 hover:bg-white rounded-lg border border-transparent hover:border-slate-200 text-slate-400 hover:text-red-500 transition-all" title="Delete User">
-                                                    <Trash2 size={16} />
-                                                </button>
-                                                <button className="p-2 hover:bg-white rounded-lg border border-transparent hover:border-slate-200 text-slate-400 hover:text-slate-600 transition-all">
-                                                    <MoreHorizontal size={18} />
-                                                </button>
-                                            </div>
-                                        </td>
-                                    </tr>
-                                ))
+                                            </td>
+                                            <td className="px-5 py-3.5 text-slate-700 font-medium">
+                                                <div>{user.phone || "N/A"}</div>
+                                                {user.email && <div className="text-[11px] text-slate-400">{user.email}</div>}
+                                            </td>
+                                            <td className="px-5 py-3.5">
+                                                <span className="font-bold text-slate-800 uppercase">{user.plan || "Standard"}</span>
+                                                {!isSuperAdmin && (
+                                                    <span className="ml-1.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 uppercase">
+                                                        {user.record_type === "hotspot" ? "Hotspot" : "PPPoE"}
+                                                    </span>
+                                                )}
+                                            </td>
+                                            <td className="px-5 py-3.5">
+                                                {isSuperAdmin ? (
+                                                    <button
+                                                        onClick={() => handleToggleStatus(user)}
+                                                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${user.status?.toLowerCase() === "active"
+                                                            ? "bg-emerald-50 text-emerald-600 border-emerald-100"
+                                                            : "bg-rose-50 text-rose-600 border-rose-100"
+                                                        }`}
+                                                    >
+                                                        {user.status || "Inactive"}
+                                                    </button>
+                                                ) : (
+                                                    <div>
+                                                        <div className={exp.tone}>{exp.label}</div>
+                                                        {exp.sub && <div className="text-[11px] text-slate-400">{exp.sub}</div>}
+                                                    </div>
+                                                )}
+                                            </td>
+                                            {!isSuperAdmin && (
+                                                <td className="px-5 py-3.5">
+                                                    {user.is_online ? (
+                                                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                                            Online
+                                                        </span>
+                                                    ) : (
+                                                        <span className="text-slate-500 font-medium">
+                                                            {formatLastOnline(user.last_online)}
+                                                        </span>
+                                                    )}
+                                                </td>
+                                            )}
+                                            <td className="px-5 py-3.5 text-right">
+                                                <div className="flex items-center justify-end gap-1.5">
+                                                    {!isSuperAdmin && (
+                                                        <Link
+                                                            href={`/admin/users/${encodeURIComponent(user.id)}`}
+                                                            className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-blue-600 text-slate-700 hover:text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors"
+                                                            title="View Details & Edit"
+                                                        >
+                                                            Details <ExternalLink size={11} />
+                                                        </Link>
+                                                    )}
+                                                    <button
+                                                        onClick={() => setEditingUser(user)}
+                                                        className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-400 hover:text-blue-600 transition-all"
+                                                        title="Quick Edit"
+                                                    >
+                                                        <Edit2 size={14} />
+                                                    </button>
+                                                    <button
+                                                        onClick={() => handleDelete(user.id)}
+                                                        className="p-1.5 hover:bg-rose-50 rounded-lg text-slate-400 hover:text-red-500 transition-all"
+                                                        title="Delete"
+                                                    >
+                                                        <Trash2 size={14} />
+                                                    </button>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    );
+                                })
                             ) : (
                                 <tr>
-                                    <td colSpan={6} className="px-6 py-20 text-center">
+                                    <td colSpan={6} className="px-6 py-16 text-center">
                                         <p className="text-slate-400 font-medium">No subscribers found matching your search.</p>
                                     </td>
                                 </tr>
@@ -520,20 +707,53 @@ export default function SubscribersPage() {
                                 </div>
                             </div>
 
-                            {/* Plan & Status row */}
+                            {/* Connection Type, Username & Password (PPPoE / Hotspot) */}
+                            <div className="grid grid-cols-3 gap-3">
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Type</label>
+                                    <select
+                                        className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                                        value={newSub.connection_type || "pppoe"}
+                                        onChange={(e) => setNewSub({ ...newSub, connection_type: e.target.value })}
+                                    >
+                                        <option value="pppoe">PPPoE</option>
+                                        <option value="hotspot">Hotspot</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Username</label>
+                                    <input
+                                        type="text"
+                                        placeholder="e.g. john_pppoe"
+                                        className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                                        value={newSub.username || ""}
+                                        onChange={(e) => setNewSub({ ...newSub, username: e.target.value })}
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Password</label>
+                                    <input
+                                        type="text"
+                                        placeholder="PPPoE secret"
+                                        className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                                        value={newSub.pppoe_password || ""}
+                                        onChange={(e) => setNewSub({ ...newSub, pppoe_password: e.target.value })}
+                                    />
+                                </div>
+                            </div>
+
+                            {/* Plan & Expiry row */}
                             <div className="grid grid-cols-2 gap-4">
                                 <div>
                                     <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Internet Plan</label>
-                                    <select
+                                    <input
                                         id="select-add-plan"
+                                        type="text"
+                                        placeholder="e.g. Home 10 Mbps"
                                         className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-300 transition-all"
-                                        value={newSub.plan || "Basic"}
+                                        value={newSub.plan || ""}
                                         onChange={(e) => setNewSub({ ...newSub, plan: e.target.value })}
-                                    >
-                                        <option value="Basic">Basic</option>
-                                        <option value="Gold">Gold</option>
-                                        <option value="Diamond">Diamond</option>
-                                    </select>
+                                    />
                                 </div>
                                 <div>
                                     <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Account Status</label>

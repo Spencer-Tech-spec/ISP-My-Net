@@ -107,12 +107,39 @@ export default function NetworkPage() {
     const [newPackage, setNewPackage] = useState({
         name: "",
         price: 50,
+        durationValue: 24,
+        durationUnit: "Hours" as "Minutes" | "Hours" | "Days" | "Weeks" | "Months" | "Years",
         duration_label: "24 Hours",
         duration_minutes: 1440,
         speed_limit: "5M/5M",
         device_limit: 1,
         router_id: "",
+        packageType: "hotspot" as "hotspot" | "pppoe",
+        availability: "live" as "live" | "hidden" | "off",
+        burst_limit: "",
+        burst_threshold: "",
+        burst_time: "",
     });
+
+    const updateNewPkgDuration = (val: number, unit: "Minutes" | "Hours" | "Days" | "Weeks" | "Months" | "Years") => {
+        const mult: Record<string, number> = {
+            Minutes: 1,
+            Hours: 60,
+            Days: 1440,
+            Weeks: 10080,
+            Months: 43200,
+            Years: 525600,
+        };
+        const safeVal = Math.max(1, Number(val) || 1);
+        const unitLabel = safeVal === 1 ? unit.slice(0, -1) : unit;
+        setNewPackage((prev) => ({
+            ...prev,
+            durationValue: safeVal,
+            durationUnit: unit,
+            duration_label: `${safeVal} ${unitLabel}`,
+            duration_minutes: safeVal * (mult[unit] || 60),
+        }));
+    };
 
     // Edit Package Form State
     const [editPackage, setEditPackage] = useState<{
@@ -448,7 +475,7 @@ export default function NetworkPage() {
                 duration_minutes: Number(newPackage.duration_minutes),
                 speed_limit: newPackage.speed_limit,
                 device_limit: Number(newPackage.device_limit),
-                is_active: true,
+                is_active: newPackage.availability !== "off",
             };
             if (targetIspId) payload.isp_id = targetIspId;
             if (newPackage.router_id) {
@@ -491,11 +518,18 @@ export default function NetworkPage() {
             setNewPackage({
                 name: "",
                 price: 50,
+                durationValue: 24,
+                durationUnit: "Hours",
                 duration_label: "24 Hours",
                 duration_minutes: 1440,
                 speed_limit: "5M/5M",
                 device_limit: 1,
                 router_id: "",
+                packageType: "hotspot",
+                availability: "live",
+                burst_limit: "",
+                burst_threshold: "",
+                burst_time: "",
             });
 
             if (savedPackage) {
@@ -2089,110 +2123,169 @@ export default function NetworkPage() {
                 </div>
             )}
 
-            {/* MODAL 3: ADD PACKAGE */}
+            {/* MODAL 3: ADD PACKAGE (Clean Sectioned Form) */}
             {showAddPackageModal && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
-                    <div className="bg-white rounded-3xl shadow-2xl w-full max-w-md max-h-[90vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
-                        <div className="bg-slate-50 px-6 py-4 border-b border-slate-100 flex items-center justify-between shrink-0">
-                            <h3 className="font-extrabold text-slate-900 text-lg">Create Hotspot Package</h3>
-                            <button onClick={() => setShowAddPackageModal(false)} className="p-2 hover:bg-white rounded-xl text-slate-400">
+                    <div className="bg-slate-50 rounded-3xl shadow-2xl w-full max-w-xl max-h-[92vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
+                        <div className="bg-white px-6 py-4 border-b border-slate-200 flex items-center justify-between shrink-0">
+                            <div>
+                                <h3 className="font-black text-slate-900 text-lg">Create Internet Package</h3>
+                                <p className="text-xs text-slate-500">Pick duration unit &amp; speed — label and minutes calculate automatically.</p>
+                            </div>
+                            <button onClick={() => setShowAddPackageModal(false)} className="p-2 hover:bg-slate-100 rounded-xl text-slate-400">
                                 <X size={20} />
                             </button>
                         </div>
-                        <form onSubmit={handleAddPackage} className="p-6 space-y-4 overflow-y-auto">
-                            <div>
-                                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Package Name</label>
-                                <input
-                                    type="text"
-                                    required
-                                    placeholder="e.g. 6 Hours Student Pass"
-                                    className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none"
-                                    value={newPackage.name}
-                                    onChange={(e) => setNewPackage({ ...newPackage, name: e.target.value })}
-                                />
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Price (KES)</label>
-                                    <input
-                                        type="number"
-                                        required
-                                        className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none"
-                                        value={newPackage.price}
-                                        onChange={(e) => setNewPackage({ ...newPackage, price: Number(e.target.value) })}
-                                    />
+                        <form onSubmit={handleAddPackage} className="p-5 space-y-4 overflow-y-auto">
+                            {/* Section 1: Identity */}
+                            <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-4">
+                                <p className="text-xs font-black text-slate-800">Identity</p>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <div>
+                                        <label className="block text-[11px] font-bold text-slate-600 mb-1">Name *</label>
+                                        <input
+                                            type="text"
+                                            required
+                                            placeholder="e.g. Home 10 Mbps or 1 Day Unlimited"
+                                            className="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                                            value={newPackage.name}
+                                            onChange={(e) => setNewPackage({ ...newPackage, name: e.target.value })}
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-[11px] font-bold text-slate-600 mb-1">Type *</label>
+                                        <select
+                                            className="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                                            value={newPackage.packageType}
+                                            onChange={(e) => setNewPackage({ ...newPackage, packageType: e.target.value as "hotspot" | "pppoe" })}
+                                        >
+                                            <option value="hotspot">Hotspot</option>
+                                            <option value="pppoe">PPPoE</option>
+                                        </select>
+                                    </div>
                                 </div>
                                 <div>
-                                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Duration Label</label>
-                                    <input
-                                        type="text"
-                                        required
-                                        placeholder="e.g. 6 Hours"
-                                        className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none"
-                                        value={newPackage.duration_label}
-                                        onChange={(e) => setNewPackage({ ...newPackage, duration_label: e.target.value })}
-                                    />
-                                </div>
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Duration (Minutes)</label>
-                                    <input
-                                        type="number"
-                                        required
-                                        placeholder="360"
-                                        className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none"
-                                        value={newPackage.duration_minutes}
-                                        onChange={(e) => setNewPackage({ ...newPackage, duration_minutes: Number(e.target.value) })}
-                                    />
-                                </div>
-                                <div>
-                                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Speed Limit</label>
-                                    <input
-                                        type="text"
-                                        required
-                                        placeholder="e.g. 5M/5M"
-                                        className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none"
-                                        value={newPackage.speed_limit}
-                                        onChange={(e) => setNewPackage({ ...newPackage, speed_limit: e.target.value })}
-                                    />
-                                </div>
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Device Limit</label>
-                                    <input
-                                        type="number"
-                                        required
-                                        min="1"
-                                        className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none"
-                                        value={newPackage.device_limit}
-                                        onChange={(e) => setNewPackage({ ...newPackage, device_limit: Number(e.target.value) })}
-                                    />
-                                </div>
-                                <div>
-                                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Target Router</label>
-                                    <select
-                                        className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none"
-                                        value={newPackage.router_id}
-                                        onChange={(e) => setNewPackage({ ...newPackage, router_id: e.target.value })}
-                                    >
-                                        <option value="">Global (All Connected MikroTiks)</option>
-                                        {nodes.map((node) => (
-                                            <option key={node.id} value={String(node.id)}>{node.name}</option>
+                                    <label className="block text-[11px] font-bold text-slate-600 mb-1.5">Availability</label>
+                                    <div className="grid grid-cols-3 gap-2">
+                                        {([
+                                            { id: "live", title: "Live", desc: "Visible to customers" },
+                                            { id: "hidden", title: "Hidden", desc: "Admin assign only" },
+                                            { id: "off", title: "Off", desc: "Disabled" },
+                                        ] as const).map((opt) => (
+                                            <button
+                                                key={opt.id}
+                                                type="button"
+                                                onClick={() => setNewPackage({ ...newPackage, availability: opt.id })}
+                                                className={`text-left p-2.5 rounded-xl border transition ${
+                                                    newPackage.availability === opt.id
+                                                        ? "border-blue-600 bg-blue-50/60"
+                                                        : "border-slate-200 bg-white hover:bg-slate-50"
+                                                }`}
+                                            >
+                                                <p className="text-xs font-black text-slate-900">{opt.title}</p>
+                                                <p className="text-[10px] text-slate-500">{opt.desc}</p>
+                                            </button>
                                         ))}
-                                    </select>
+                                    </div>
                                 </div>
                             </div>
 
-                            <div className="pt-4 flex gap-3">
+                            {/* Section 2: Pricing & Duration */}
+                            <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+                                <p className="text-xs font-black text-slate-800">Pricing</p>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <div>
+                                        <label className="block text-[11px] font-bold text-slate-600 mb-1">Price (Ksh) *</label>
+                                        <input
+                                            type="number"
+                                            min="0"
+                                            required
+                                            className="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm font-bold focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                                            value={newPackage.price}
+                                            onChange={(e) => setNewPackage({ ...newPackage, price: Number(e.target.value) })}
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-[11px] font-bold text-slate-600 mb-1">Duration *</label>
+                                        <div className="flex gap-2">
+                                            <input
+                                                type="number"
+                                                min="1"
+                                                required
+                                                className="w-24 px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-bold focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                                                value={newPackage.durationValue}
+                                                onChange={(e) => updateNewPkgDuration(Number(e.target.value), newPackage.durationUnit)}
+                                            />
+                                            <select
+                                                className="flex-1 px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                                                value={newPackage.durationUnit}
+                                                onChange={(e) => updateNewPkgDuration(newPackage.durationValue, e.target.value as any)}
+                                            >
+                                                <option value="Minutes">Minutes</option>
+                                                <option value="Hours">Hours</option>
+                                                <option value="Days">Days</option>
+                                                <option value="Weeks">Weeks</option>
+                                                <option value="Months">Months</option>
+                                                <option value="Years">Years</option>
+                                            </select>
+                                        </div>
+                                        <p className="text-[10px] text-slate-400 mt-1">
+                                            Saves as <span className="font-bold text-slate-600">{newPackage.duration_label}</span> ({newPackage.duration_minutes} mins)
+                                        </p>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Section 3: Speed */}
+                            <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+                                <p className="text-xs font-black text-slate-800">Speed</p>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <div>
+                                        <label className="block text-[11px] font-bold text-slate-600 mb-1">Rate-limit *</label>
+                                        <input
+                                            type="text"
+                                            required
+                                            placeholder="5M/5M"
+                                            className="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                                            value={newPackage.speed_limit}
+                                            onChange={(e) => setNewPackage({ ...newPackage, speed_limit: e.target.value })}
+                                        />
+                                        <p className="text-[10px] text-slate-400 mt-1">Upload/Download, e.g. 2M/10M is 2M up, 10M down.</p>
+                                    </div>
+                                    <div>
+                                        <label className="block text-[11px] font-bold text-slate-600 mb-1">Devices per account *</label>
+                                        <input
+                                            type="number"
+                                            required
+                                            min="1"
+                                            className="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                                            value={newPackage.device_limit}
+                                            onChange={(e) => setNewPackage({ ...newPackage, device_limit: Number(e.target.value) })}
+                                        />
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Section 4: NAS Restriction */}
+                            <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2">
+                                <p className="text-xs font-black text-slate-800">NAS restriction <span className="font-normal text-slate-400">optional</span></p>
+                                <select
+                                    className="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                                    value={newPackage.router_id}
+                                    onChange={(e) => setNewPackage({ ...newPackage, router_id: e.target.value })}
+                                >
+                                    <option value="">All Routers (Every NAS)</option>
+                                    {nodes.map((node) => (
+                                        <option key={node.id} value={String(node.id)}>{node.name}</option>
+                                    ))}
+                                </select>
+                            </div>
+
+                            <div className="pt-2 flex gap-3">
                                 <button
                                     type="button"
                                     onClick={() => setShowAddPackageModal(false)}
-                                    className="flex-1 px-4 py-2.5 border border-slate-200 rounded-xl text-sm font-bold text-slate-600 hover:bg-slate-50"
+                                    className="flex-1 px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-600 hover:bg-slate-100"
                                 >
                                     Cancel
                                 </button>
