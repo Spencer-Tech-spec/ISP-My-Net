@@ -88,6 +88,12 @@ async def get_optional_tenant_context(
         return None
 
 
+SUPER_ADMIN_EMAILS = {
+    "muneneoscar599@gmail.com",
+    "lordcommander334@gmail.com",
+}
+
+
 async def get_tenant_context(
     request: Request,
     user=Depends(get_current_user),
@@ -97,40 +103,63 @@ async def get_tenant_context(
     Checks subscription status and returns a TenantContext object.
     Allows the Super Admin to impersonate any ISP.
     """
-    user_id = user.id
-    email = user.email
+    user_id = str(user.id)
+    email = (user.email or "").lower()
+    impersonate_isp_id = request.headers.get("X-Impersonate-ISP") or request.query_params.get("isp_id")
 
     # Super Admin Flow: if impersonating or no specific role, bind to target or primary tenant
-    if email in super_admins:
+    if email in SUPER_ADMIN_EMAILS:
         if impersonate_isp_id:
-            tenant_resp = supabase.table("isp_tenants").select("*").eq("id", impersonate_isp_id).single().execute()
-            if tenant_resp.data:
-                return TenantContext(tenant=tenant_resp.data, user_id=user_id, user_role="owner")
-        
-        # Fallback: bind to the first available ISP tenant so super admin is never locked out
+            t_resp = supabase.table("isp_tenants").select("*").eq("id", impersonate_isp_id).limit(1).execute()
+            if t_resp.data:
+                return TenantContext(tenant=t_resp.data[0], user_id=user_id, user_role="owner")
+
+        # Fallback: bind to own tenant or first available ISP tenant so super admin is never locked out
+        own_resp = supabase.table("isp_tenants").select("*").eq("owner_id", user_id).limit(1).execute()
+        if own_resp.data:
+            return TenantContext(tenant=own_resp.data[0], user_id=user_id, user_role="owner")
         first_resp = supabase.table("isp_tenants").select("*").order("created_at", desc=True).limit(1).execute()
         if first_resp.data:
             return TenantContext(tenant=first_resp.data[0], user_id=user_id, user_role="owner")
 
-    # Normal Flow: Find this user's role within an ISP
-    role_response = supabase.table("isp_staff_roles") \
-        .select("*, isp_tenants(*)") \
-        .eq("user_id", user_id) \
-        .eq("is_active", True) \
-        .single() \
-        .execute()
-
-    if not role_response.data:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="No ISP account found for this user. Please register your ISP first.",
+    # Normal Flow: 1) Check isp_staff_roles (use limit(1) instead of single() so 0 rows never throws 500)
+    tenant = None
+    user_role = "owner"
+    try:
+        role_response = (
+            supabase.table("isp_staff_roles")
+            .select("*, isp_tenants(*)")
+            .eq("user_id", user_id)
+            .eq("is_active", True)
+            .limit(1)
+            .execute()
         )
+        if role_response.data:
+            row = role_response.data[0]
+            tenant = row.get("isp_tenants")
+            user_role = row.get("role") or "owner"
+    except Exception as e:
+        print(f"[tenant] isp_staff_roles lookup warning: {e}")
 
-    tenant = role_response.data.get("isp_tenants")
+    # 2) Fallback: Check isp_tenants directly by owner_id or owner_email
+    if not tenant:
+        try:
+            t_by_owner = supabase.table("isp_tenants").select("*").eq("owner_id", user_id).limit(1).execute()
+            if t_by_owner.data:
+                tenant = t_by_owner.data[0]
+                user_role = "owner"
+            elif email:
+                t_by_email = supabase.table("isp_tenants").select("*").ilike("owner_email", email).limit(1).execute()
+                if t_by_email.data:
+                    tenant = t_by_email.data[0]
+                    user_role = "owner"
+        except Exception as e:
+            print(f"[tenant] isp_tenants owner lookup warning: {e}")
+
     if not tenant:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="ISP tenant not found.",
+            detail="No ISP account found for this user. Please register your ISP first.",
         )
 
     user_role = role_response.data.get("role", "technician")
