@@ -211,11 +211,16 @@ export default function SubscriberDetailPage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ id: sub.id, status: newStatus }),
             });
-            if (res.ok) {
-                setShowActionsMenu(false);
-                setToast(`Subscriber marked as ${newStatus}.`);
-                await fetchDetail();
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                alert(json.error || `Could not mark subscriber as ${newStatus}`);
+                return;
             }
+            setShowActionsMenu(false);
+            setToast(`Subscriber marked as ${newStatus}.`);
+            await fetchDetail();
+        } catch (err: any) {
+            alert(err.message || "Network error updating subscriber status");
         } finally {
             setSaving(false);
         }

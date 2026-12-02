@@ -160,27 +160,33 @@ async def pay_saas_invoice_with_payhero(
     Funds go to the platform owner's PayHero account.
     """
     creds = get_platform_payhero_credentials()
-    if not creds["api_key"] or not creds["channel_id"]:
-        # Fallback simulated response in dev/test if platform keys not configured yet
-        ref_id = f"PH-SAAS-{ctx.isp_id[:8]}-{int(datetime.utcnow().timestamp())}"
-        if supabase:
-            # Record invoice payment attempt
-            if req.invoice_id:
-                supabase.table("isp_invoices").update({
-                    "payment_method": "payhero",
-                    "checkout_request_id": ref_id,
-                    "notes": f"PayHero STK sent to {req.phone_number}"
-                }).eq("id", req.invoice_id).execute()
+    has_platform_auth = bool(creds["api_key"] or os.getenv("PLATFORM_PAYHERO_BASIC_AUTH"))
+    isp_id_str = str(ctx.isp_id or "")
+    isp_short = isp_id_str[:8] if isp_id_str else "PLATFORM"
 
-            supabase.table("saas_payments").insert({
-                "isp_id": ctx.isp_id,
-                "plan_id": ctx.plan_id or "revenue_share_3",
-                "amount": req.amount,
-                "phone_number": req.phone_number,
-                "checkout_request_id": ref_id,
-                "status": "pending",
-                "notes": "PayHero payment pending"
-            }).execute()
+    if not has_platform_auth or not creds["channel_id"]:
+        # Fallback simulated response in dev/test if platform keys not configured yet
+        ref_id = f"PH-SAAS-{isp_short}-{int(datetime.utcnow().timestamp())}"
+        if supabase and isp_id_str:
+            try:
+                if req.invoice_id:
+                    supabase.table("isp_invoices").update({
+                        "payment_method": "payhero",
+                        "checkout_request_id": ref_id,
+                        "notes": f"PayHero STK sent to {req.phone_number}"
+                    }).eq("id", req.invoice_id).execute()
+
+                supabase.table("saas_payments").insert({
+                    "isp_id": isp_id_str,
+                    "plan_id": ctx.plan_id or "revenue_share_3",
+                    "amount": req.amount,
+                    "phone_number": req.phone_number,
+                    "checkout_request_id": ref_id,
+                    "status": "pending",
+                    "notes": "PayHero payment pending"
+                }).execute()
+            except Exception as db_err:
+                print(f"[PayHero SaaS] DB warning: {db_err}")
 
         return {
             "status": "success",
@@ -189,12 +195,12 @@ async def pay_saas_invoice_with_payhero(
             "amount": req.amount
         }
 
-    reference = f"SAAS-{req.invoice_id or ctx.isp_id[:8]}-{int(datetime.utcnow().timestamp())}"
+    reference = f"SAAS-{req.invoice_id or isp_short}-{int(datetime.utcnow().timestamp())}"
     result = send_payhero_stk(
         amount=req.amount,
         phone=req.phone_number,
-        channel_id=creds["channel_id"],
-        api_key=creds["api_key"],
+        channel_id=str(creds["channel_id"]),
+        api_key=creds["api_key"] or "",
         api_secret=creds["api_secret"] or "",
         reference=reference,
         callback_url=creds["callback_url"]

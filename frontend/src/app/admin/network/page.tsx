@@ -146,6 +146,8 @@ export default function NetworkPage() {
         id: any;
         name: string;
         price: number;
+        durationValue: number;
+        durationUnit: "Minutes" | "Hours" | "Days" | "Weeks" | "Months" | "Years";
         duration_label: string;
         duration_minutes: number;
         speed_limit: string;
@@ -156,6 +158,8 @@ export default function NetworkPage() {
         id: null,
         name: "",
         price: 50,
+        durationValue: 24,
+        durationUnit: "Hours",
         duration_label: "24 Hours",
         duration_minutes: 1440,
         speed_limit: "5M/5M",
@@ -163,6 +167,26 @@ export default function NetworkPage() {
         router_id: "",
         is_active: true,
     });
+
+    const updateEditPkgDuration = (val: number, unit: "Minutes" | "Hours" | "Days" | "Weeks" | "Months" | "Years") => {
+        const mult: Record<string, number> = {
+            Minutes: 1,
+            Hours: 60,
+            Days: 1440,
+            Weeks: 10080,
+            Months: 43200,
+            Years: 525600,
+        };
+        const safeVal = Math.max(1, Number(val) || 1);
+        const unitLabel = safeVal === 1 ? unit.slice(0, -1) : unit;
+        setEditPackage((prev) => ({
+            ...prev,
+            durationValue: safeVal,
+            durationUnit: unit,
+            duration_label: `${safeVal} ${unitLabel}`,
+            duration_minutes: safeVal * (mult[unit] || 60),
+        }));
+    };
 
     const supabase = createClient();
     const getApiBase = () => {
@@ -652,12 +676,23 @@ export default function NetworkPage() {
     };
 
     const openEditPackageModal = (pkg: any) => {
+        const mins = Number(pkg.duration_minutes ?? 60);
+        let dVal = mins;
+        let dUnit: "Minutes" | "Hours" | "Days" | "Weeks" | "Months" | "Years" = "Minutes";
+        if (mins >= 525600 && mins % 525600 === 0) { dVal = mins / 525600; dUnit = "Years"; }
+        else if (mins >= 43200 && mins % 43200 === 0) { dVal = mins / 43200; dUnit = "Months"; }
+        else if (mins >= 10080 && mins % 10080 === 0) { dVal = mins / 10080; dUnit = "Weeks"; }
+        else if (mins >= 1440 && mins % 1440 === 0) { dVal = mins / 1440; dUnit = "Days"; }
+        else if (mins >= 60 && mins % 60 === 0) { dVal = mins / 60; dUnit = "Hours"; }
+
         setEditPackage({
             id: pkg.id,
             name: pkg.name || "",
             price: pkg.price ?? 0,
+            durationValue: Math.max(1, dVal),
+            durationUnit: dUnit,
             duration_label: pkg.duration_label || "",
-            duration_minutes: pkg.duration_minutes ?? 0,
+            duration_minutes: mins,
             speed_limit: pkg.speed_limit || "5M/5M",
             device_limit: pkg.device_limit ?? 1,
             router_id: pkg.router_id ? String(pkg.router_id) : "",
@@ -2331,11 +2366,12 @@ export default function NetworkPage() {
                                 />
                             </div>
 
-                            <div className="grid grid-cols-2 gap-4">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div>
                                     <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Price (KES)</label>
                                     <input
                                         type="number"
+                                        min="0"
                                         required
                                         className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                                         value={editPackage.price}
@@ -2343,30 +2379,36 @@ export default function NetworkPage() {
                                     />
                                 </div>
                                 <div>
-                                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Duration Label</label>
-                                    <input
-                                        type="text"
-                                        required
-                                        placeholder="e.g. 6 Hours"
-                                        className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                                        value={editPackage.duration_label}
-                                        onChange={(e) => setEditPackage({ ...editPackage, duration_label: e.target.value })}
-                                    />
+                                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Duration</label>
+                                    <div className="flex gap-2">
+                                        <input
+                                            type="number"
+                                            min="1"
+                                            required
+                                            className="w-20 px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                                            value={editPackage.durationValue}
+                                            onChange={(e) => updateEditPkgDuration(Number(e.target.value), editPackage.durationUnit)}
+                                        />
+                                        <select
+                                            className="flex-1 px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                                            value={editPackage.durationUnit}
+                                            onChange={(e) => updateEditPkgDuration(editPackage.durationValue, e.target.value as any)}
+                                        >
+                                            <option value="Minutes">Minutes</option>
+                                            <option value="Hours">Hours</option>
+                                            <option value="Days">Days</option>
+                                            <option value="Weeks">Weeks</option>
+                                            <option value="Months">Months</option>
+                                            <option value="Years">Years</option>
+                                        </select>
+                                    </div>
+                                    <p className="text-[10px] text-slate-400 mt-1">
+                                        Saves as <span className="font-bold text-slate-600">{editPackage.duration_label}</span> ({editPackage.duration_minutes} mins)
+                                    </p>
                                 </div>
                             </div>
 
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Duration (Minutes)</label>
-                                    <input
-                                        type="number"
-                                        required
-                                        placeholder="360"
-                                        className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                                        value={editPackage.duration_minutes}
-                                        onChange={(e) => setEditPackage({ ...editPackage, duration_minutes: Number(e.target.value) })}
-                                    />
-                                </div>
+                            <div className="grid grid-cols-1 gap-4">
                                 <div>
                                     <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Speed Limit</label>
                                     <input

@@ -440,11 +440,29 @@ export async function PUT(request: Request) {
             if (router_id !== undefined && router_id !== "") vUpdates.router_id = Number(router_id);
             if (mac_address !== undefined) vUpdates.mac_address = mac_address;
 
-            const { data, error } = await supabase
+            let { data, error } = await supabase
                 .from("hotspot_vouchers")
                 .update(vUpdates)
                 .eq("id", voucherId)
                 .select();
+
+            // Fallback if DB has a CHECK constraint on hotspot_vouchers.status (e.g. only active/used/expired)
+            if (error && vUpdates.status && (vUpdates.status === "paused" || vUpdates.status === "blocked")) {
+                const fallbackUpdates: Record<string, any> = {
+                    ...vUpdates,
+                    status: "expired",
+                };
+                if (vUpdates.status === "blocked") {
+                    fallbackUpdates.expires_at = new Date(0).toISOString();
+                }
+                const fb = await supabase
+                    .from("hotspot_vouchers")
+                    .update(fallbackUpdates)
+                    .eq("id", voucherId)
+                    .select();
+                data = fb.data;
+                error = fb.error;
+            }
 
             if (error) {
                 return NextResponse.json({ error: error.message }, { status: 500 });

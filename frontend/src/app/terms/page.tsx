@@ -38,8 +38,8 @@ export default function TermsPage() {
 
           <Section title="3. Subscription Plans & Billing">
             <ul className="list-disc pl-5 space-y-2">
-              <li>All new accounts begin with a <strong>14-day free trial</strong> with no payment required.</li>
-              <li>After the trial, continued use requires a paid subscription (Starter, Standard, or Enterprise).</li>
+              <li>All new accounts operate on a <strong>Pure 3% Revenue Share</strong> model with no upfront payment required.</li>
+              <li>You only pay 3% of verified customer revenue collected through the platform.</li>
               <li>Subscription payments are processed via <strong>M-Pesa STK Push</strong>. It is your responsibility to ensure funds are available.</li>
               <li>Subscriptions are billed monthly. There are no refunds for partial months.</li>
               <li>ISP Cloud reserves the right to change pricing with 30 days&apos; notice.</li>

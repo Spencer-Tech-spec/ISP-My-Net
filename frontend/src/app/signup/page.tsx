@@ -74,7 +74,7 @@ function SignupForm() {
         <CheckCircle className="w-20 h-20 text-green-400 mx-auto mb-6" />
         <h2 className="text-3xl font-black text-white mb-3">You&apos;re all set! 🎉</h2>
         <p className="text-slate-400 mb-2">Your ISP Cloud account is ready.</p>
-        <p className="text-slate-500 text-sm">Your 14-day free trial has started. Redirecting to login...</p>
+        <p className="text-slate-500 text-sm">Pure 3% revenue share active — zero upfront fees. Redirecting to login...</p>
       </div>
     );
   }

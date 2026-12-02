@@ -211,8 +211,14 @@ export default function BillingPage() {
         body: JSON.stringify(payload),
       });
 
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || data.message || "Payment request failed.");
+      const rawText = await res.text();
+      let data: any = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = { detail: rawText || `Server error (${res.status})` };
+      }
+      if (!res.ok) throw new Error(data.detail || data.message || `Payment request failed (${res.status}).`);
 
       setMessage({
         type: "success",
