@@ -21,9 +21,11 @@ import {
     ArrowRight,
     Loader2,
     CheckCircle2,
-    Boxes
+    Boxes,
+    Palette
 } from "lucide-react";
 import { createClient } from "@/lib/supabase";
+import { getClientTenantContext } from "@/utils/tenant";
 
 interface FreezeInfo {
     is_frozen: boolean;
@@ -50,6 +52,11 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     const [userName, setUserName] = useState("ISP Admin");
     const [userRole, setUserRole] = useState("Administrator");
     const [userInitials, setUserInitials] = useState("IA");
+    const [brandInfo, setBrandInfo] = useState<{ network_name: string; brand_logo_url: string; brand_color: string }>({
+        network_name: "Admin Hub",
+        brand_logo_url: "",
+        brand_color: "#2563EB",
+    });
 
     // System Freeze / Overdue State
     const [freezeInfo, setFreezeInfo] = useState<FreezeInfo | null>(null);
@@ -159,6 +166,26 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
                 // Check overdue & freeze status
                 checkFreezeStatus();
+
+                // Load ISP custom branding
+                try {
+                    const { ispId } = await getClientTenantContext(supabase);
+                    const storedIspId = typeof window !== "undefined" ? localStorage.getItem("impersonate_isp_id") : null;
+                    const targetBrandIspId = storedIspId || ispId;
+                    if (targetBrandIspId) {
+                        const bRes = await fetch(`/api/branding?isp_id=${encodeURIComponent(targetBrandIspId)}`);
+                        if (bRes.ok) {
+                            const bJson = await bRes.json();
+                            if (bJson.branding) {
+                                setBrandInfo({
+                                    network_name: bJson.branding.network_name || "Admin Hub",
+                                    brand_logo_url: bJson.branding.brand_logo_url || "",
+                                    brand_color: bJson.branding.brand_color || "#2563EB",
+                                });
+                            }
+                        }
+                    }
+                } catch (_) {}
             } catch (err) {
                 console.warn("Auth check warning:", err);
             } finally {
@@ -251,6 +278,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         { label: "Staff Management", href: "/admin/employees", icon: <UserCog size={20} /> },
         { label: "Support Tickets", href: "/admin/tickets", icon: <Ticket size={20} /> },
         { label: "Platform Billing (3%)", href: "/billing", icon: <Percent size={20} /> },
+        { label: "Branding", href: "/admin/branding", icon: <Palette size={20} /> },
         { label: "Settings", href: "/admin/settings", icon: <Settings size={20} /> },
     ];
 
@@ -284,11 +312,15 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                 }`}
             >
                 <div className="p-5 flex items-center justify-between border-b border-slate-100">
-                    <div className="flex items-center gap-3">
-                        <div className="w-9 h-9 bg-blue-600 rounded-xl flex items-center justify-center shadow-md shadow-blue-500/20">
-                            <ShieldCheck className="text-white w-5 h-5" />
-                        </div>
-                        <span className="font-bold text-lg tracking-tight text-slate-900">Admin Hub</span>
+                    <div className="flex items-center gap-3 min-w-0">
+                        {brandInfo.brand_logo_url ? (
+                            <img src={brandInfo.brand_logo_url} alt="Logo" className="w-9 h-9 rounded-xl object-contain bg-slate-50 border border-slate-200 p-0.5 shrink-0" />
+                        ) : (
+                            <div className="w-9 h-9 rounded-xl flex items-center justify-center shadow-md shrink-0" style={{ backgroundColor: brandInfo.brand_color }}>
+                                <ShieldCheck className="text-white w-5 h-5" />
+                            </div>
+                        )}
+                        <span className="font-bold text-lg tracking-tight text-slate-900 truncate">{brandInfo.network_name}</span>
                     </div>
                     <button
                         onClick={() => setMobileMenuOpen(false)}
@@ -342,11 +374,15 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                     } transition-all duration-300 bg-white border-r border-slate-200 flex-col fixed h-full z-40`}
             >
                 <div className="p-6 flex items-center justify-between border-b border-slate-100">
-                    <div className={`flex items-center gap-3 ${!isSidebarOpen && "hidden"}`}>
-                        <div className="w-8 h-8 bg-blue-600 rounded-lg flex items-center justify-center">
-                            <ShieldCheck className="text-white w-5 h-5" />
-                        </div>
-                        <span className="font-bold text-xl tracking-tight">Admin Hub</span>
+                    <div className={`flex items-center gap-3 min-w-0 ${!isSidebarOpen && "hidden"}`}>
+                        {brandInfo.brand_logo_url ? (
+                            <img src={brandInfo.brand_logo_url} alt="Logo" className="w-8 h-8 rounded-lg object-contain bg-slate-50 border border-slate-200 p-0.5 shrink-0" />
+                        ) : (
+                            <div className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0" style={{ backgroundColor: brandInfo.brand_color }}>
+                                <ShieldCheck className="text-white w-5 h-5" />
+                            </div>
+                        )}
+                        <span className="font-bold text-lg tracking-tight truncate">{brandInfo.network_name}</span>
                     </div>
                     <button
                         onClick={() => setIsSidebarOpen(!isSidebarOpen)}

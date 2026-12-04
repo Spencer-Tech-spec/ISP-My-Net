@@ -134,14 +134,14 @@ export default function AdminEmployeesPage() {
 
       <div className="max-w-5xl mx-auto">
         {/* Header */}
-        <div className="flex items-center justify-between mb-8">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
           <div>
-            <h1 className="text-3xl font-black text-gray-900">Staff Management</h1>
-            <p className="text-gray-500 mt-1">Add and manage employee accounts for the Staff Portal</p>
+            <h1 className="text-2xl sm:text-3xl font-black text-gray-900">Staff Management</h1>
+            <p className="text-gray-500 text-sm mt-1">Add and manage employee accounts for the Staff Portal</p>
           </div>
           <button
             onClick={() => setShowForm(!showForm)}
-            className="flex items-center gap-2 bg-indigo-600 text-white px-5 py-3 rounded-2xl font-bold hover:bg-indigo-700 transition-all shadow-lg shadow-indigo-200"
+            className="w-full sm:w-auto justify-center shrink-0 flex items-center gap-2 bg-indigo-600 text-white px-5 py-3 rounded-2xl font-bold hover:bg-indigo-700 transition-all shadow-lg shadow-indigo-200"
           >
             <UserPlus size={20} />
             Add Employee
@@ -241,11 +241,11 @@ export default function AdminEmployeesPage() {
 
         {/* Employees Table */}
         <div className="bg-white rounded-3xl border border-gray-100 shadow-lg overflow-hidden">
-          <div className="p-6 border-b border-gray-100 flex items-center justify-between">
+          <div className="p-5 sm:p-6 border-b border-gray-100 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-black text-gray-900">
               Active Staff <span className="text-indigo-600">({employees.length})</span>
             </h2>
-            <span className="text-xs font-bold text-gray-400 bg-gray-100 px-3 py-1 rounded-full">EMPLOYEE ROLE</span>
+            <span className="text-[11px] font-bold text-gray-500 bg-gray-100 px-3 py-1 rounded-full whitespace-nowrap">EMPLOYEE ROLE</span>
           </div>
 
           {loading ? (

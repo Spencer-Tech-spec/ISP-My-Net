@@ -31,6 +31,8 @@ function HotspotPortalContent() {
     const [activeTab, setActiveTab] = useState<"buy" | "login" | "recover">("buy");
     const [packages, setPackages] = useState<any[]>([]);
     const [routerInfo, setRouterInfo] = useState<any | null>(null);
+    const [branding, setBranding] = useState<any | null>(null);
+    const [termsAccepted, setTermsAccepted] = useState(true);
     const [selectedPackage, setSelectedPackage] = useState<any | null>(null);
     const [phoneNumber, setPhoneNumber] = useState("");
     const [voucherCode, setVoucherCode] = useState("");
@@ -99,6 +101,10 @@ function HotspotPortalContent() {
                     if (res.ok) {
                         const json = await res.json();
                         if (json.router) setRouterInfo(json.router);
+                        if (json.branding) {
+                            setBranding(json.branding);
+                            if (json.branding.require_terms) setTermsAccepted(false);
+                        }
                         if (Array.isArray(json.packages)) {
                             pData = json.packages;
                         }
@@ -348,12 +354,23 @@ function HotspotPortalContent() {
             <header className="px-6 py-5 border-b border-slate-800 bg-slate-950/80 backdrop-blur-md sticky top-0 z-40">
                 <div className="max-w-xl mx-auto flex items-center justify-between">
                     <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 bg-blue-600 rounded-2xl flex items-center justify-center shadow-lg shadow-blue-600/30 text-white">
-                            <Wifi className="w-5 h-5 animate-pulse" />
-                        </div>
+                        {branding?.brand_logo_url ? (
+                            <img
+                                src={branding.brand_logo_url}
+                                alt={branding.network_name || "ISP Logo"}
+                                className="w-10 h-10 rounded-2xl object-contain bg-white p-1 shadow-lg"
+                            />
+                        ) : (
+                            <div
+                                className="w-10 h-10 rounded-2xl flex items-center justify-center shadow-lg text-white"
+                                style={{ backgroundColor: branding?.brand_color || "#2563EB" }}
+                            >
+                                <Wifi className="w-5 h-5 animate-pulse" />
+                            </div>
+                        )}
                         <div>
                             <h1 className="font-extrabold text-lg leading-tight text-white tracking-tight">
-                                {routerInfo?.hotspot_name || "MyNet High-Speed WiFi"}
+                                {branding?.network_name || routerInfo?.hotspot_name || "MyNet High-Speed WiFi"}
                             </h1>
                             <p className="text-xs text-emerald-400 font-bold flex items-center gap-1">
                                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> Connected to Hotspot
@@ -534,11 +551,25 @@ function HotspotPortalContent() {
                                     </p>
                                 </div>
 
+                                {/* Optional Terms & Conditions Checkbox */}
+                                {branding?.require_terms && (
+                                    <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-950/70 border border-slate-800 text-xs text-slate-300 cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            checked={termsAccepted}
+                                            onChange={(e) => setTermsAccepted(e.target.checked)}
+                                            className="mt-0.5 rounded"
+                                        />
+                                        <span>{branding.terms_text || "I agree to the Terms & Conditions."}</span>
+                                    </label>
+                                )}
+
                                 {/* Pay Button */}
                                 <button
                                     type="submit"
-                                    disabled={paymentProcessing || !selectedPackage}
-                                    className="w-full py-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-black rounded-2xl text-base shadow-xl shadow-blue-600/30 flex items-center justify-center gap-2 transition-all active:scale-95 disabled:opacity-50"
+                                    disabled={paymentProcessing || !selectedPackage || (Boolean(branding?.require_terms) && !termsAccepted)}
+                                    style={branding?.brand_color ? { backgroundColor: branding.brand_color } : undefined}
+                                    className="w-full py-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:opacity-95 text-white font-black rounded-2xl text-base shadow-xl flex items-center justify-center gap-2 transition-all active:scale-95 disabled:opacity-50"
                                 >
                                     {paymentProcessing ? (
                                         <>
@@ -751,8 +782,13 @@ function HotspotPortalContent() {
             )}
 
             {/* Footer */}
-            <footer className="py-4 text-center text-xs text-slate-600 border-t border-slate-900">
-                Powered by MyNet Billing & Hotspot Gateway • Secure & Instant
+            <footer className="py-4 px-4 text-center text-xs text-slate-500 border-t border-slate-900 space-y-1">
+                {branding?.support_phone && (
+                    <p className="text-slate-400 font-semibold">
+                        Need help? Call / WhatsApp Support: <span className="text-white">{branding.support_phone}</span>
+                    </p>
+                )}
+                <p>Powered by {branding?.network_name || "MyNet"} Billing &amp; Hotspot Gateway • Secure &amp; Instant</p>
             </footer>
         </div>
     );

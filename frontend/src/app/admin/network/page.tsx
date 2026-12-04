@@ -1333,9 +1333,9 @@ export default function NetworkPage() {
                             </div>
                         </div>
 
-                        <div className="flex items-center gap-3 w-full sm:w-auto">
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full sm:w-auto">
                             <select
-                                className="px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-700 focus:outline-none"
+                                className="w-full sm:w-auto px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-700 focus:outline-none"
                                 value={selectedRouterFilter}
                                 onChange={(e) => setSelectedRouterFilter(e.target.value)}
                             >
@@ -1350,7 +1350,7 @@ export default function NetworkPage() {
                                     setRescueResult(null);
                                     setShowRescueModal(true);
                                 }}
-                                className="flex items-center gap-2 px-5 py-2.5 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-xl text-sm transition-all shadow-md shadow-amber-500/20 whitespace-nowrap"
+                                className="w-full sm:w-auto justify-center flex items-center gap-2 px-5 py-2.5 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-xl text-sm transition-all shadow-md shadow-amber-500/20 whitespace-nowrap"
                             >
                                 <Sparkles size={18} />
                                 Allocate Lost Package

@@ -90,7 +90,29 @@ export async function GET(request: Request) {
         if (error) {
             return NextResponse.json({ error: error.message }, { status: 500 });
         }
-        return NextResponse.json({ router: routerInfo, packages: data || [] });
+
+        let branding: any = null;
+        if (routerInfo?.isp_id) {
+            const { data: tData } = await supabaseAdmin
+                .from("isp_tenants")
+                .select("*")
+                .eq("id", routerInfo.isp_id)
+                .maybeSingle();
+            if (tData) {
+                branding = {
+                    network_name: tData.company_name || routerInfo.hotspot_name || routerInfo.name || "MyNet WiFi",
+                    brand_logo_url: tData.brand_logo_url || "",
+                    brand_color: tData.brand_color || "#7C3AED",
+                    brand_font: tData.brand_font || "Plus Jakarta Sans",
+                    support_phone: tData.support_phone || tData.phone || "",
+                    support_email: tData.support_email || tData.owner_email || "",
+                    require_terms: Boolean(tData.require_terms),
+                    terms_text: tData.terms_text || "By connecting, you agree to use this WiFi service responsibly.",
+                };
+            }
+        }
+
+        return NextResponse.json({ router: routerInfo, packages: data || [], branding });
     } catch (err: any) {
         return NextResponse.json({ error: err.message || "Internal server error" }, { status: 500 });
     }

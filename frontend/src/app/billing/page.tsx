@@ -415,24 +415,24 @@ export default function BillingPage() {
           </div>
 
           {/* Gateway Selector Tabs */}
-          <div className="grid grid-cols-2 gap-4 mb-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 mb-6">
             <button
               type="button"
               onClick={() => setSelectedGateway("payhero")}
-              className={`p-4 rounded-2xl border text-left transition-all flex items-center justify-between ${
+              className={`p-4 rounded-2xl border text-left transition-all flex items-start sm:items-center justify-between gap-3 ${
                 selectedGateway === "payhero"
                   ? "border-blue-500 bg-blue-600/15 shadow-lg shadow-blue-500/10 ring-1 ring-blue-500/50"
                   : "border-white/10 bg-white/[0.02] hover:bg-white/[0.05]"
               }`}
             >
-              <div>
-                <div className="flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="font-bold text-white text-base">M-Pesa Express</span>
-                  <span className="text-[10px] bg-blue-500/30 text-blue-300 font-bold px-2 py-0.5 rounded-full">Automated STK</span>
+                  <span className="text-[10px] bg-blue-500/30 text-blue-300 font-bold px-2 py-0.5 rounded-full whitespace-nowrap shrink-0">Automated STK</span>
                 </div>
                 <p className="text-xs text-slate-400 mt-1">Instant Direct Mobile Money STK Push</p>
               </div>
-              <div className={`w-5 h-5 rounded-full border flex items-center justify-center ${
+              <div className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 mt-0.5 sm:mt-0 ${
                 selectedGateway === "payhero" ? "border-blue-500 bg-blue-500" : "border-slate-600"
               }`}>
                 {selectedGateway === "payhero" && <div className="w-2 h-2 rounded-full bg-white" />}
@@ -442,20 +442,20 @@ export default function BillingPage() {
             <button
               type="button"
               onClick={() => setSelectedGateway("mpesa")}
-              className={`p-4 rounded-2xl border text-left transition-all flex items-center justify-between ${
+              className={`p-4 rounded-2xl border text-left transition-all flex items-start sm:items-center justify-between gap-3 ${
                 selectedGateway === "mpesa"
                   ? "border-emerald-500 bg-emerald-600/15 shadow-lg shadow-emerald-500/10 ring-1 ring-emerald-500/50"
                   : "border-white/10 bg-white/[0.02] hover:bg-white/[0.05]"
               }`}
             >
-              <div>
-                <div className="flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="font-bold text-white text-base">Safaricom Direct</span>
-                  <span className="text-[10px] bg-emerald-500/30 text-emerald-300 font-bold px-2 py-0.5 rounded-full">Daraja API</span>
+                  <span className="text-[10px] bg-emerald-500/30 text-emerald-300 font-bold px-2 py-0.5 rounded-full whitespace-nowrap shrink-0">Daraja API</span>
                 </div>
                 <p className="text-xs text-slate-400 mt-1">Official Safaricom M-Pesa STK Push</p>
               </div>
-              <div className={`w-5 h-5 rounded-full border flex items-center justify-center ${
+              <div className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 mt-0.5 sm:mt-0 ${
                 selectedGateway === "mpesa" ? "border-emerald-500 bg-emerald-500" : "border-slate-600"
               }`}>
                 {selectedGateway === "mpesa" && <div className="w-2 h-2 rounded-full bg-white" />}
