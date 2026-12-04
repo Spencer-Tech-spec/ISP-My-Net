@@ -22,7 +22,11 @@ import {
     Loader2,
     CheckCircle2,
     Boxes,
-    Palette
+    Palette,
+    Search,
+    Bell,
+    ExternalLink,
+    User
 } from "lucide-react";
 import { createClient } from "@/lib/supabase";
 import { getClientTenantContext } from "@/utils/tenant";
@@ -50,8 +54,11 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     }, [pathname]);
 
     const [userName, setUserName] = useState("ISP Admin");
+    const [userEmail, setUserEmail] = useState("");
     const [userRole, setUserRole] = useState("Administrator");
     const [userInitials, setUserInitials] = useState("IA");
+    const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+    const [quickSearch, setQuickSearch] = useState("");
     const [brandInfo, setBrandInfo] = useState<{ network_name: string; brand_logo_url: string; brand_color: string }>({
         network_name: "Admin Hub",
         brand_logo_url: "",
@@ -153,6 +160,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                 // Populate user info dynamically
                 const fullName = user.user_metadata?.full_name || user.user_metadata?.name || (user.email ? user.email.split('@')[0] : "ISP Admin");
                 setUserName(fullName);
+                setUserEmail(user.email || "");
                 const initials = fullName.split(' ').filter(Boolean).map((n: string) => n[0]).join('').substring(0, 2).toUpperCase() || "IA";
                 setUserInitials(initials);
                 const isSuperAdmin = adminEmails.includes(user.email || '');
@@ -439,29 +447,124 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                         >
                             <Menu size={22} />
                         </button>
-                        <h1 className="text-base sm:text-xl font-bold text-slate-800 truncate">
+                        <h1 className="text-base sm:text-lg font-bold text-slate-800 truncate">
                             {navItems.find(item => item.href === pathname)?.label || "Dashboard"}
                         </h1>
-                        <span className="hidden lg:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
-                            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                        <span className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
                             3% Revenue Plan
                         </span>
                     </div>
 
-                    <div className="flex items-center gap-2 sm:gap-4 shrink-0">
+                    {/* Global Quick Search (Desktop) */}
+                    <form
+                        onSubmit={(e) => {
+                            e.preventDefault();
+                            const q = quickSearch.trim().toLowerCase();
+                            if (!q) return;
+                            if (q.includes("pay") || q.includes("mpesa") || q.includes("receipt")) router.push("/admin/payments");
+                            else if (q.includes("rout") || q.includes("mikro") || q.includes("pack")) router.push("/admin/network");
+                            else if (q.includes("brand") || q.includes("logo")) router.push("/admin/branding");
+                            else if (q.includes("set")) router.push("/admin/settings");
+                            else router.push("/admin/users");
+                            setQuickSearch("");
+                        }}
+                        className="hidden lg:flex items-center relative w-72 xl:w-80 mx-4"
+                    >
+                        <Search size={14} className="absolute left-3 text-slate-400" />
+                        <input
+                            type="text"
+                            value={quickSearch}
+                            onChange={(e) => setQuickSearch(e.target.value)}
+                            placeholder="Search subscribers, routers, payments..."
+                            className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                        />
+                    </form>
+
+                    <div className="flex items-center gap-2 sm:gap-3 shrink-0 relative">
+                        <Link
+                            href="/admin/tickets"
+                            className="hidden sm:inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-slate-900 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 transition"
+                        >
+                            Support <ExternalLink size={11} />
+                        </Link>
                         <Link
                             href="/billing"
                             className="text-xs font-bold text-blue-600 hover:text-blue-700 bg-blue-50 px-2.5 sm:px-3 py-1.5 rounded-lg border border-blue-100 transition-all"
                         >
                             Billing
                         </Link>
-                        <div className="hidden sm:flex flex-col items-end">
-                            <span className="text-sm font-bold text-slate-900 leading-tight">{userName}</span>
-                            <span className="text-xs text-slate-500">{userRole}</span>
-                        </div>
-                        <div className="w-9 h-9 sm:w-10 sm:h-10 bg-slate-100 rounded-full border border-slate-200 flex items-center justify-center text-slate-600 font-bold text-xs sm:text-sm">
+                        <Link
+                            href="/admin/settings?tab=notifications"
+                            className="hidden sm:flex p-2 rounded-lg text-slate-500 hover:bg-slate-100 transition"
+                            title="SMS & Router Alerts"
+                        >
+                            <Bell size={16} />
+                        </Link>
+
+                        {/* User Avatar + Dropdown Menu */}
+                        <button
+                            type="button"
+                            onClick={() => setProfileMenuOpen(!profileMenuOpen)}
+                            className="w-9 h-9 rounded-full flex items-center justify-center text-white font-bold text-xs shadow-sm cursor-pointer transition hover:opacity-90"
+                            style={{ backgroundColor: brandInfo.brand_color || "#2563EB" }}
+                            title="Account Menu"
+                        >
                             {userInitials}
-                        </div>
+                        </button>
+
+                        {profileMenuOpen && (
+                            <>
+                                <div className="fixed inset-0 z-40" onClick={() => setProfileMenuOpen(false)} />
+                                <div className="absolute right-0 top-12 w-64 bg-white rounded-2xl border border-slate-200 shadow-2xl py-2 z-50 text-xs">
+                                    <div className="px-4 py-3 border-b border-slate-100 flex items-center gap-3">
+                                        <div
+                                            className="w-9 h-9 rounded-full flex items-center justify-center text-white font-bold text-xs shrink-0"
+                                            style={{ backgroundColor: brandInfo.brand_color || "#2563EB" }}
+                                        >
+                                            {userInitials}
+                                        </div>
+                                        <div className="min-w-0">
+                                            <p className="font-black text-slate-900 truncate">{brandInfo.network_name !== "Admin Hub" ? brandInfo.network_name : userName}</p>
+                                            <p className="text-[11px] text-slate-400 truncate">{userEmail || userRole}</p>
+                                        </div>
+                                    </div>
+
+                                    <div className="px-4 pt-2.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Account</div>
+                                    <Link href="/admin/settings?tab=general" onClick={() => setProfileMenuOpen(false)} className="flex items-center gap-2.5 px-4 py-2 text-slate-700 hover:bg-slate-50 font-medium">
+                                        <User size={14} className="text-slate-400" /> Profile
+                                    </Link>
+                                    <Link href="/admin/branding" onClick={() => setProfileMenuOpen(false)} className="flex items-center gap-2.5 px-4 py-2 text-slate-700 hover:bg-slate-50 font-medium">
+                                        <Palette size={14} className="text-slate-400" /> Branding
+                                    </Link>
+
+                                    <div className="my-1 border-t border-slate-100" />
+                                    <div className="px-4 pt-1.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Workspace</div>
+                                    <Link href="/admin/settings" onClick={() => setProfileMenuOpen(false)} className="flex items-center gap-2.5 px-4 py-2 text-slate-700 hover:bg-slate-50 font-medium">
+                                        <Settings size={14} className="text-slate-400" /> Settings
+                                    </Link>
+                                    <Link href="/admin/employees" onClick={() => setProfileMenuOpen(false)} className="flex items-center gap-2.5 px-4 py-2 text-slate-700 hover:bg-slate-50 font-medium">
+                                        <UserCog size={14} className="text-slate-400" /> Staff
+                                    </Link>
+                                    <Link href="/billing" onClick={() => setProfileMenuOpen(false)} className="flex items-center gap-2.5 px-4 py-2 text-slate-700 hover:bg-slate-50 font-medium">
+                                        <CreditCard size={14} className="text-slate-400" /> Plan &amp; billing
+                                    </Link>
+
+                                    <div className="my-1 border-t border-slate-100" />
+                                    <button
+                                        onClick={async () => {
+                                            setProfileMenuOpen(false);
+                                            if (typeof window !== "undefined") localStorage.removeItem("isp_token");
+                                            await supabase.auth.signOut();
+                                            router.push("/login");
+                                        }}
+                                        className="w-full flex items-center gap-2.5 px-4 py-2 text-rose-600 hover:bg-rose-50 font-semibold text-left"
+                                    >
+                                        <LogOut size={14} /> Sign out
+                                    </button>
+                                </div>
+                            </>
+                        )}
                     </div>
                 </header>
 

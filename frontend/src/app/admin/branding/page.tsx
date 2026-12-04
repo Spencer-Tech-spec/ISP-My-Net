@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase";
 import { getClientTenantContext } from "@/utils/tenant";
+import SettingsSidebar from "@/components/SettingsSidebar";
 
 const PRESET_COLORS = [
     { name: "Royal Purple", hex: "#7C3AED" },
@@ -160,17 +161,20 @@ export default function BrandingPage() {
     }
 
     return (
-        <div className="max-w-5xl mx-auto space-y-6 pb-12 font-sans animate-in fade-in duration-300">
-            {/* Breadcrumb & Header */}
+        <div className="space-y-6 pb-12 font-sans animate-in fade-in duration-300">
+            <div className="flex items-center gap-2 text-xs text-slate-500">
+                <Link href="/admin/settings" className="hover:text-slate-900 font-medium">Settings</Link>
+                <span>/</span>
+                <span className="font-bold text-slate-800">Branding</span>
+            </div>
+
+            <div className="flex flex-col lg:flex-row gap-6">
+                <SettingsSidebar activeKey="branding" />
+
+                <div className="flex-1 min-w-0 space-y-6">
+            {/* Header */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                    <div className="flex items-center gap-2 text-xs text-slate-500 mb-1">
-                        <Link href="/admin" className="hover:text-slate-900 flex items-center gap-1 font-medium">
-                            <ArrowLeft size={13} /> Admin Hub
-                        </Link>
-                        <span>/</span>
-                        <span className="font-bold text-slate-700">Branding</span>
-                    </div>
                     <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
                         Your <span style={{ color: brand.brand_color }}>brand.</span>
                     </h1>
@@ -474,6 +478,8 @@ export default function BrandingPage() {
                             )}
                         </div>
                     </div>
+                </div>
+            </div>
                 </div>
             </div>
         </div>

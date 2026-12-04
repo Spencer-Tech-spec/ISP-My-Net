@@ -2,11 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import {
-    Building,
     Globe,
-    Mail,
-    Phone,
-    Bell,
     Shield,
     Database,
     Save,
@@ -16,6 +12,7 @@ import {
 import { createClient } from "@/lib/supabase";
 import { getClientTenantContext } from "@/utils/tenant";
 import SmsAlertsPanel from "@/components/SmsAlertsPanel";
+import SettingsSidebar from "@/components/SettingsSidebar";
 
 export default function SettingsPage() {
     const [activeTab, setActiveTab] = useState("general");
@@ -240,14 +237,6 @@ export default function SettingsPage() {
         }
     };
 
-    const tabs = [
-        { id: "general", label: "General", icon: <Building size={18} /> },
-        { id: "payments", label: "Payments (M-Pesa)", icon: <Database size={18} /> },
-        { id: "hardware", label: "Hardware (Router/OLT)", icon: <Router size={18} /> },
-        { id: "notifications", label: "SMS Alerts & Wallet", icon: <Bell size={18} /> },
-        { id: "security", label: "Security", icon: <Shield size={18} /> },
-    ];
-
     if (loading) {
         return (
             <div className="flex h-[60vh] items-center justify-center">
@@ -257,28 +246,15 @@ export default function SettingsPage() {
     }
 
     return (
-        <div className="space-y-8 animate-in fade-in duration-500 font-sans">
-            <div>
-                <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">System Settings</h2>
-                <p className="text-slate-500 font-medium">Configure your ISP company profile and API integrations.</p>
+        <div className="space-y-6 animate-in fade-in duration-500 font-sans">
+            <div className="flex items-center gap-2 text-xs text-slate-500">
+                <span className="font-medium">Settings</span>
+                <span>/</span>
+                <span className="font-bold text-slate-800 capitalize">{activeTab === "notifications" ? "Communications & Alerts" : activeTab}</span>
             </div>
 
-            <div className="flex flex-col lg:flex-row gap-8">
-                <aside className="lg:w-64 space-y-2">
-                    {tabs.map((tab) => (
-                        <button
-                            key={tab.id}
-                            onClick={() => setActiveTab(tab.id)}
-                            className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-bold text-sm transition-all ${activeTab === tab.id
-                                ? "bg-blue-600 text-white shadow-lg shadow-blue-500/20"
-                                : "text-slate-500 hover:bg-slate-100"
-                                }`}
-                        >
-                            {tab.icon}
-                            {tab.label}
-                        </button>
-                    ))}
-                </aside>
+            <div className="flex flex-col lg:flex-row gap-6">
+                <SettingsSidebar activeKey={activeTab} onSelectTab={(t) => setActiveTab(t)} />
 
                 <div className="flex-1 bg-white rounded-3xl border border-slate-100 shadow-xl overflow-hidden">
                     <div className="p-8 space-y-8">
