@@ -295,6 +295,12 @@ export default function NetworkPage() {
     };
 
     useEffect(() => {
+        if (typeof window !== "undefined") {
+            const tab = new URLSearchParams(window.location.search).get("tab");
+            if (tab === "packages" || tab === "vouchers" || tab === "subscribers" || tab === "routers") {
+                setActiveTab(tab);
+            }
+        }
         fetchAllData();
     }, []);
 
@@ -867,12 +873,19 @@ export default function NetworkPage() {
                         <Sparkles size={16} />
                         Rescue Package
                     </button>
+                    <Link
+                        href="/admin/network/create"
+                        className="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-4 sm:px-5 py-2.5 bg-orange-500 text-white rounded-xl font-bold text-xs sm:text-sm hover:bg-orange-600 transition-all shadow-md shadow-orange-500/20 whitespace-nowrap"
+                    >
+                        <Plus size={16} />
+                        Add router (Wizard)
+                    </Link>
                     <button
                         onClick={() => setShowAddModal(true)}
                         className="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-4 sm:px-5 py-2.5 bg-blue-600 text-white rounded-xl font-bold text-xs sm:text-sm hover:bg-blue-700 transition-all shadow-md shadow-blue-500/20 whitespace-nowrap"
                     >
                         <Plus size={16} />
-                        Link MikroTik
+                        Quick Link
                     </button>
                 </div>
             </div>

@@ -18,6 +18,9 @@ import {
     User,
     ExternalLink,
     RefreshCw,
+    Upload,
+    Download,
+    Gift,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase";
 import { getClientTenantContext } from "@/utils/tenant";
@@ -121,6 +124,93 @@ export default function SubscribersPage() {
     const [successMsg, setSuccessMsg] = useState<string | null>(null);
     const [isSuperAdmin, setIsSuperAdmin] = useState(false);
     const [typeFilter, setTypeFilter] = useState<"all" | "hotspot" | "pppoe">("all");
+    const [showCsvModal, setShowCsvModal] = useState(false);
+    const [csvRows, setCsvRows] = useState<any[]>([]);
+    const [csvImporting, setCsvImporting] = useState(false);
+    const [showCompensateModal, setShowCompensateModal] = useState(false);
+    const [compDays, setCompDays] = useState(1);
+    const [compensating, setCompensating] = useState(false);
+
+    const handleDownloadSampleCsv = () => {
+        const sample = [
+            "name,first_name,last_name,email,phone,account_number,type,package,nas,expiry,password,comment",
+            "john.doe,John,Doe,john@example.com,+254700000000,A-1024,PPPOE,Home-10M,mikrotik-01,2027-01-31 23:59,changeme!,Imported from legacy system",
+        ].join("\n");
+        const link = document.createElement("a");
+        link.href = "data:text/csv;charset=utf-8," + encodeURIComponent(sample);
+        link.download = "subscribers_import_template.csv";
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    };
+
+    const handleCsvFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const text = await file.text();
+        const lines = text.split(/\r?\n/).filter((l) => l.trim());
+        if (lines.length < 2) {
+            alert("CSV needs a header row and at least one subscriber row.");
+            return;
+        }
+        const headers = lines[0].split(",").map((h) => h.trim().toLowerCase());
+        const parsed = lines.slice(1).map((line) => {
+            const cols = line.split(",").map((c) => c.trim().replace(/^"|"$/g, ""));
+            const obj: Record<string, string> = {};
+            headers.forEach((h, idx) => {
+                obj[h] = cols[idx] || "";
+            });
+            return obj;
+        });
+        setCsvRows(parsed);
+    };
+
+    const handleImportCsv = async () => {
+        if (csvRows.length === 0) return;
+        setCsvImporting(true);
+        try {
+            const supabase = createClient();
+            const { ispId } = await getClientTenantContext(supabase);
+            const res = await fetch("/api/subscribers", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ isp_id: ispId || undefined, subscribers: csvRows }),
+            });
+            const json = await res.json();
+            if (!res.ok) throw new Error(json.error || "CSV import failed");
+            setShowCsvModal(false);
+            setCsvRows([]);
+            setSuccessMsg(json.message || `Imported ${csvRows.length} subscriber(s).`);
+            await fetchUsers();
+        } catch (err: any) {
+            alert(err.message || "Failed to import CSV");
+        } finally {
+            setCsvImporting(false);
+        }
+    };
+
+    const handleCompensateAll = async (e: React.FormEvent) => {
+        e.preventDefault();
+        setCompensating(true);
+        try {
+            const supabase = createClient();
+            const { ispId } = await getClientTenantContext(supabase);
+            const res = await fetch("/api/subscribers", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ action: "compensate", isp_id: ispId, days: compDays }),
+            });
+            const json = await res.json();
+            if (!res.ok) throw new Error(json.error || "Compensation failed");
+            setShowCompensateModal(false);
+            setSuccessMsg(json.message || `Compensated active subscribers by +${compDays} day(s).`);
+            await fetchUsers();
+        } catch (err: any) {
+            alert(err.message || "Compensation failed");
+        } finally {
+            setCompensating(false);
+        }
+    };
 
     // Fetch via server route (bypasses RLS)
     const fetchUsers = useCallback(async () => {
@@ -366,7 +456,7 @@ export default function SubscribersPage() {
                             : "Hotspot and PPPoE users connected to your network."}
                     </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                     <button
                         onClick={fetchUsers}
                         className="p-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600"
@@ -374,6 +464,25 @@ export default function SubscribersPage() {
                     >
                         <RefreshCw size={16} />
                     </button>
+                    {!isSuperAdmin && (
+                        <>
+                            <button
+                                onClick={() => setShowCompensateModal(true)}
+                                className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700"
+                            >
+                                <Gift size={15} /> Compensate
+                            </button>
+                            <button
+                                onClick={() => {
+                                    setCsvRows([]);
+                                    setShowCsvModal(true);
+                                }}
+                                className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700"
+                            >
+                                <Upload size={15} /> Import CSV
+                            </button>
+                        </>
+                    )}
                     <button
                         id="btn-add-subscriber"
                         onClick={() => {
@@ -381,10 +490,10 @@ export default function SubscribersPage() {
                             setAddError(null);
                             setShowAddModal(true);
                         }}
-                        className="flex items-center gap-2 px-5 py-2.5 bg-blue-600 text-white rounded-xl font-bold text-sm hover:bg-blue-700 transition-all shadow-lg shadow-blue-500/20 active:scale-95"
+                        className="flex items-center gap-2 px-5 py-2.5 bg-orange-500 text-white rounded-full font-bold text-sm hover:bg-orange-600 transition-all shadow-md shadow-orange-500/20 active:scale-95"
                     >
                         <UserPlus size={18} />
-                        {isSuperAdmin ? "Add ISP" : "Add Subscriber"}
+                        {isSuperAdmin ? "Add ISP" : "Add subscriber"}
                     </button>
                 </div>
             </div>
@@ -469,6 +578,7 @@ export default function SubscribersPage() {
                                 <th className="px-5 py-3.5">Plan</th>
                                 <th className="px-5 py-3.5">{isSuperAdmin ? "Status" : "Expiry"}</th>
                                 {!isSuperAdmin && <th className="px-5 py-3.5">Last Online</th>}
+                                {!isSuperAdmin && <th className="px-5 py-3.5">NAS</th>}
                                 <th className="px-5 py-3.5 text-right">Actions</th>
                             </tr>
                         </thead>
@@ -551,6 +661,11 @@ export default function SubscribersPage() {
                                                     )}
                                                 </td>
                                             )}
+                                            {!isSuperAdmin && (
+                                                <td className="px-5 py-3.5 text-slate-600 font-medium">
+                                                    {user.router_name || "—"}
+                                                </td>
+                                            )}
                                             <td className="px-5 py-3.5 text-right">
                                                 <div className="flex items-center justify-end gap-1.5">
                                                     {!isSuperAdmin && (
@@ -583,8 +698,24 @@ export default function SubscribersPage() {
                                 })
                             ) : (
                                 <tr>
-                                    <td colSpan={6} className="px-6 py-16 text-center">
-                                        <p className="text-slate-400 font-medium">No subscribers found matching your search.</p>
+                                    <td colSpan={7} className="px-6 py-16 text-center space-y-3">
+                                        <p className="text-slate-500 font-semibold">No subscribers yet.</p>
+                                        {!isSuperAdmin && (
+                                            <div className="flex items-center justify-center gap-2">
+                                                <button
+                                                    onClick={() => { setNewSub(EMPTY_FORM); setShowAddModal(true); }}
+                                                    className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700"
+                                                >
+                                                    Add subscriber
+                                                </button>
+                                                <button
+                                                    onClick={() => { setCsvRows([]); setShowCsvModal(true); }}
+                                                    className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700"
+                                                >
+                                                    Import CSV
+                                                </button>
+                                            </div>
+                                        )}
                                     </td>
                                 </tr>
                             )}
@@ -868,6 +999,125 @@ export default function SubscribersPage() {
                             </div>
                         </form>
                     </div>
+                </div>
+            )}
+
+            {/* ═══════════ IMPORT CSV MODAL ═══════════ */}
+            {showCsvModal && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
+                    <div className="bg-white rounded-3xl shadow-2xl w-full max-w-2xl overflow-hidden animate-in zoom-in-95 duration-200">
+                        <div className="bg-slate-50 px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+                            <div>
+                                <h3 className="font-black text-slate-900 text-base">Import Subscribers from CSV</h3>
+                                <p className="text-xs text-slate-500">Bulk import PPPoE or Hotspot accounts from a spreadsheet.</p>
+                            </div>
+                            <button onClick={() => setShowCsvModal(false)} className="p-2 hover:bg-slate-200/60 rounded-xl text-slate-500">
+                                <X size={18} />
+                            </button>
+                        </div>
+                        <div className="p-6 space-y-4 text-xs">
+                            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="font-bold text-slate-700">Expected CSV Columns</span>
+                                    <button
+                                        type="button"
+                                        onClick={handleDownloadSampleCsv}
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 font-bold text-slate-700"
+                                    >
+                                        <Download size={13} /> Download Sample CSV
+                                    </button>
+                                </div>
+                                <p className="font-mono text-[11px] text-slate-500 break-all">
+                                    name,first_name,last_name,email,phone,account_number,type,package,nas,expiry,password,comment
+                                </p>
+                            </div>
+
+                            <label className="block border-2 border-dashed border-slate-200 hover:border-orange-400 rounded-2xl p-6 text-center cursor-pointer transition bg-slate-50/40">
+                                <Upload size={24} className="mx-auto text-slate-400 mb-2" />
+                                <p className="font-bold text-slate-700">Click to choose a `.csv` file</p>
+                                <p className="text-[11px] text-slate-400 mt-0.5">Supports UTF-8 comma-separated files</p>
+                                <input type="file" accept=".csv,text/csv" onChange={handleCsvFileChange} className="hidden" />
+                            </label>
+
+                            {csvRows.length > 0 && (
+                                <div className="border border-slate-200 rounded-xl overflow-hidden">
+                                    <div className="bg-slate-50 px-3 py-2 font-bold text-slate-700 border-b border-slate-200">
+                                        Preview ({csvRows.length} rows ready to import)
+                                    </div>
+                                    <div className="max-h-44 overflow-auto">
+                                        <table className="w-full text-left text-[11px]">
+                                            <thead className="bg-slate-50 text-slate-500">
+                                                <tr>
+                                                    <th className="px-3 py-2">Username / Name</th>
+                                                    <th className="px-3 py-2">Phone</th>
+                                                    <th className="px-3 py-2">Type</th>
+                                                    <th className="px-3 py-2">Package</th>
+                                                    <th className="px-3 py-2">NAS</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody className="divide-y divide-slate-100">
+                                                {csvRows.slice(0, 10).map((r, i) => (
+                                                    <tr key={i}>
+                                                        <td className="px-3 py-1.5 font-bold">{r.name || `${r.first_name || ""} ${r.last_name || ""}`}</td>
+                                                        <td className="px-3 py-1.5">{r.phone}</td>
+                                                        <td className="px-3 py-1.5 uppercase">{r.type || "PPPOE"}</td>
+                                                        <td className="px-3 py-1.5">{r.package}</td>
+                                                        <td className="px-3 py-1.5">{r.nas || "—"}</td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            )}
+
+                            <div className="flex justify-end gap-2 pt-2">
+                                <button type="button" onClick={() => setShowCsvModal(false)} className="px-4 py-2 rounded-xl border border-slate-200 font-bold text-slate-600">
+                                    Cancel
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={csvRows.length === 0 || csvImporting}
+                                    onClick={handleImportCsv}
+                                    className="px-5 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-bold flex items-center gap-2 disabled:opacity-50"
+                                >
+                                    {csvImporting && <Loader2 size={14} className="animate-spin" />}
+                                    Import {csvRows.length > 0 ? `${csvRows.length} Subscriber(s)` : ""}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* ═══════════ COMPENSATE MODAL ═══════════ */}
+            {showCompensateModal && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
+                    <form onSubmit={handleCompensateAll} className="bg-white rounded-3xl shadow-2xl w-full max-w-sm p-6 space-y-4">
+                        <div className="flex items-center justify-between">
+                            <h3 className="font-black text-slate-900 text-base">Compensate Active Subscribers</h3>
+                            <button type="button" onClick={() => setShowCompensateModal(false)} className="text-slate-400 hover:text-slate-700"><X size={18} /></button>
+                        </div>
+                        <p className="text-xs text-slate-500">Extend expiry dates for all active PPPoE &amp; Hotspot subscribers (e.g. after downtime).</p>
+                        <div>
+                            <label className="block text-xs font-bold text-slate-600 mb-1">Extra Days to Add</label>
+                            <input
+                                type="number"
+                                min="1"
+                                max="90"
+                                value={compDays}
+                                onChange={(e) => setCompDays(Number(e.target.value))}
+                                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 font-bold text-sm"
+                            />
+                        </div>
+                        <div className="flex justify-end gap-2">
+                            <button type="button" onClick={() => setShowCompensateModal(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">Cancel</button>
+                            <button type="submit" disabled={compensating} className="px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold flex items-center gap-1.5">
+                                {compensating && <Loader2 size={13} className="animate-spin" />}
+                                Apply +{compDays} Day(s)
+                            </button>
+                        </div>
+                    </form>
                 </div>
             )}
         </div>

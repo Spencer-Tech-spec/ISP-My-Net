@@ -26,7 +26,14 @@ import {
     Search,
     Bell,
     ExternalLink,
-    User
+    User,
+    Radio,
+    Layers,
+    Router,
+    ChevronDown,
+    ChevronRight,
+    MessageSquare,
+    Sparkles
 } from "lucide-react";
 import { createClient } from "@/lib/supabase";
 import { getClientTenantContext } from "@/utils/tenant";
@@ -59,6 +66,13 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     const [userInitials, setUserInitials] = useState("IA");
     const [profileMenuOpen, setProfileMenuOpen] = useState(false);
     const [quickSearch, setQuickSearch] = useState("");
+    const [openMenus, setOpenMenus] = useState<Record<string, boolean>>({
+        devices: true,
+        billing: true,
+        vouchers: true,
+    });
+    const toggleSubmenu = (key: string) =>
+        setOpenMenus((prev) => ({ ...prev, [key]: !prev[key] }));
     const [brandInfo, setBrandInfo] = useState<{ network_name: string; brand_logo_url: string; brand_color: string }>({
         network_name: "Admin Hub",
         brand_logo_url: "",
@@ -277,18 +291,164 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     };
 
     const navItems = [
-        { label: "Dashboard", href: "/admin", icon: <LayoutDashboard size={20} /> },
-        { label: "Subscribers", href: "/admin/users", icon: <Users size={20} /> },
-        { label: "Payments", href: "/admin/payments", icon: <CreditCard size={20} /> },
-        { label: "Network Management", href: "/admin/network", icon: <Wifi size={20} /> },
-        { label: "Inventory & Equipment", href: "/admin/inventory", icon: <Boxes size={20} /> },
-        { label: "Payroll Control", href: "/admin/payroll", icon: <CreditCard size={20} /> },
-        { label: "Staff Management", href: "/admin/employees", icon: <UserCog size={20} /> },
-        { label: "Support Tickets", href: "/admin/tickets", icon: <Ticket size={20} /> },
-        { label: "Platform Billing (3%)", href: "/billing", icon: <Percent size={20} /> },
-        { label: "Branding", href: "/admin/branding", icon: <Palette size={20} /> },
-        { label: "Settings", href: "/admin/settings", icon: <Settings size={20} /> },
+        { label: "Overview", href: "/admin", icon: <LayoutDashboard size={18} /> },
+        { label: "Subscribers", href: "/admin/users", icon: <Users size={18} /> },
+        { label: "Support Tickets", href: "/admin/tickets", icon: <Ticket size={18} /> },
+        { label: "Live sessions", href: "/admin/sessions", icon: <Radio size={18} /> },
+        { label: "Plans", href: "/admin/network?tab=packages", icon: <Layers size={18} /> },
+        { label: "Routers", href: "/admin/network", icon: <Router size={18} /> },
+        { label: "Link MikroTik", href: "/admin/network/create", icon: <Sparkles size={18} /> },
+        { label: "Equipment", href: "/admin/inventory", icon: <Boxes size={18} /> },
+        { label: "Payments", href: "/admin/payments", icon: <CreditCard size={18} /> },
+        { label: "Vouchers", href: "/admin/network?tab=vouchers", icon: <Ticket size={18} /> },
+        { label: "Platform Billing (3%)", href: "/billing", icon: <Percent size={18} /> },
+        { label: "SMS & Outreach", href: "/admin/settings?tab=notifications", icon: <MessageSquare size={18} /> },
+        { label: "Payroll Control", href: "/admin/payroll", icon: <CreditCard size={18} /> },
+        { label: "Staff Management", href: "/admin/employees", icon: <UserCog size={18} /> },
+        { label: "Branding", href: "/admin/branding", icon: <Palette size={18} /> },
+        { label: "Settings", href: "/admin/settings", icon: <Settings size={18} /> },
     ];
+
+    const navSections = [
+        {
+            group: "",
+            items: [{ label: "Overview", href: "/admin", icon: <LayoutDashboard size={17} /> }],
+        },
+        {
+            group: "CUSTOMERS",
+            items: [
+                { label: "Subscribers", href: "/admin/users", icon: <Users size={17} /> },
+                { label: "Tickets", href: "/admin/tickets", icon: <Ticket size={17} /> },
+            ],
+        },
+        {
+            group: "NETWORK",
+            items: [
+                { label: "Live sessions", href: "/admin/sessions", icon: <Radio size={17} /> },
+                { label: "Plans", href: "/admin/network?tab=packages", icon: <Layers size={17} /> },
+                {
+                    key: "devices",
+                    label: "Devices",
+                    icon: <Wifi size={17} />,
+                    children: [
+                        { label: "Routers", href: "/admin/network" },
+                        { label: "Link MikroTik", href: "/admin/network/create" },
+                        { label: "Equipment", href: "/admin/inventory" },
+                    ],
+                },
+            ],
+        },
+        {
+            group: "FINANCE",
+            items: [
+                {
+                    key: "billing",
+                    label: "Billing",
+                    icon: <CreditCard size={17} />,
+                    children: [
+                        { label: "Payments", href: "/admin/payments" },
+                        { label: "Platform Fee (3%)", href: "/billing" },
+                        { label: "Payroll", href: "/admin/payroll" },
+                    ],
+                },
+                {
+                    key: "vouchers",
+                    label: "Vouchers",
+                    icon: <Ticket size={17} />,
+                    children: [
+                        { label: "Vouchers & Rescue", href: "/admin/network?tab=vouchers" },
+                    ],
+                },
+            ],
+        },
+        {
+            group: "OUTREACH",
+            items: [
+                { label: "SMS & Alerts", href: "/admin/settings?tab=notifications", icon: <MessageSquare size={17} /> },
+            ],
+        },
+        {
+            group: "WORKSPACE",
+            items: [
+                { label: "Staff", href: "/admin/employees", icon: <UserCog size={17} /> },
+                { label: "Branding", href: "/admin/branding", icon: <Palette size={17} /> },
+                { label: "Settings", href: "/admin/settings", icon: <Settings size={17} /> },
+            ],
+        },
+    ];
+
+    const renderSidebarNav = (expanded: boolean, closeMobile?: () => void) => (
+        <nav className="flex-1 p-3 flex flex-col gap-4 overflow-y-auto">
+            {navSections.map((sec, idx) => (
+                <div key={idx} className="space-y-1">
+                    {sec.group && expanded && (
+                        <p className="px-3 text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1.5">
+                            {sec.group}
+                        </p>
+                    )}
+                    {sec.items.map((item: any) => {
+                        if (item.children) {
+                            const isOpen = Boolean(openMenus[item.key]);
+                            return (
+                                <div key={item.key} className="space-y-0.5">
+                                    <button
+                                        type="button"
+                                        onClick={() => toggleSubmenu(item.key)}
+                                        className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition"
+                                    >
+                                        <span className="flex items-center gap-3">
+                                            <span className="text-slate-400">{item.icon}</span>
+                                            {expanded && <span>{item.label}</span>}
+                                        </span>
+                                        {expanded && (
+                                            isOpen ? <ChevronDown size={13} className="text-slate-400" /> : <ChevronRight size={13} className="text-slate-400" />
+                                        )}
+                                    </button>
+                                    {expanded && isOpen && (
+                                        <div className="ml-8 space-y-0.5 border-l border-slate-200 pl-2.5">
+                                            {item.children.map((sub: any) => {
+                                                const active = pathname === sub.href;
+                                                return (
+                                                    <Link
+                                                        key={sub.href}
+                                                        href={sub.href}
+                                                        onClick={closeMobile}
+                                                        className={`block px-2.5 py-1.5 rounded-lg text-xs transition ${
+                                                            active
+                                                                ? "bg-orange-50 text-orange-600 font-bold"
+                                                                : "text-slate-500 hover:text-slate-900 hover:bg-slate-50 font-medium"
+                                                        }`}
+                                                    >
+                                                        {sub.label}
+                                                    </Link>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+                                </div>
+                            );
+                        }
+                        const active = pathname === item.href;
+                        return (
+                            <Link
+                                key={item.href}
+                                href={item.href}
+                                onClick={closeMobile}
+                                className={`flex items-center gap-3 px-3 py-2 rounded-xl text-xs transition-all ${
+                                    active
+                                        ? "bg-orange-500 text-white shadow-sm font-bold"
+                                        : "text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-semibold"
+                                }`}
+                            >
+                                <span className={active ? "text-white" : "text-slate-400"}>{item.icon}</span>
+                                {expanded && <span>{item.label}</span>}
+                            </Link>
+                        );
+                    })}
+                </div>
+            ))}
+        </nav>
+    );
 
     if (loading) {
         return (
@@ -339,25 +499,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                     </button>
                 </div>
 
-                <nav className="flex-1 p-3 flex flex-col gap-1.5 overflow-y-auto">
-                    {navItems.map((item) => (
-                        <Link
-                            key={item.href}
-                            href={item.href}
-                            onClick={() => setMobileMenuOpen(false)}
-                            className={`flex items-center gap-3 p-3 rounded-xl text-sm transition-all ${
-                                pathname === item.href
-                                    ? "bg-blue-600 text-white shadow-md shadow-blue-500/25 font-semibold"
-                                    : "text-slate-600 hover:bg-slate-50 hover:text-blue-600"
-                            }`}
-                        >
-                            <div className={pathname === item.href ? "text-white" : "text-slate-400"}>
-                                {item.icon}
-                            </div>
-                            <span>{item.label}</span>
-                        </Link>
-                    ))}
-                </nav>
+                {renderSidebarNav(true, () => setMobileMenuOpen(false))}
 
                 <div className="p-4 border-t border-slate-100">
                     <button
@@ -400,23 +542,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                     </button>
                 </div>
 
-                <nav className="flex-1 p-4 flex flex-col gap-2 overflow-y-auto mt-4">
-                    {navItems.map((item) => (
-                        <Link
-                            key={item.href}
-                            href={item.href}
-                            className={`flex items-center gap-3 p-3 rounded-xl transition-all ${pathname === item.href
-                                ? "bg-blue-600 text-white shadow-lg shadow-blue-500/30 font-semibold"
-                                : "text-slate-600 hover:bg-slate-50 hover:text-blue-600"
-                                }`}
-                        >
-                            <div className={`${pathname === item.href ? "text-white" : "text-slate-400 group-hover:text-blue-600"}`}>
-                                {item.icon}
-                            </div>
-                            {isSidebarOpen && <span>{item.label}</span>}
-                        </Link>
-                    ))}
-                </nav>
+                {renderSidebarNav(isSidebarOpen)}
 
                 <div className="p-4 border-t border-slate-100">
                     <button

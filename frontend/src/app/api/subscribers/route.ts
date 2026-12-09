@@ -283,10 +283,112 @@ export async function GET(request: Request) {
     }
 }
 
-// POST — Create a new subscriber (PPPoE or Hotspot)
+// POST — Create a new subscriber or bulk import CSV subscribers
 export async function POST(request: Request) {
     try {
         const body = await request.json();
+        const supabase = getAdminClient();
+
+        // Bulk Compensate Action (+days to active subscribers of an ISP)
+        if (body.action === "compensate" && body.isp_id && body.days) {
+            const days = Math.max(1, Number(body.days) || 1);
+            const { data: activeSubs } = await supabase
+                .from("profiles")
+                .select("id, expiry_date")
+                .eq("isp_id", body.isp_id)
+                .eq("role", "subscriber");
+            let updatedCount = 0;
+            for (const s of activeSubs || []) {
+                const base = s.expiry_date && new Date(s.expiry_date) > new Date() ? new Date(s.expiry_date) : new Date();
+                base.setDate(base.getDate() + days);
+                await supabase.from("profiles").update({ expiry_date: base.toISOString(), status: "Active" }).eq("id", s.id);
+                updatedCount++;
+            }
+            const { data: activeVouchers } = await supabase
+                .from("hotspot_vouchers")
+                .select("id, expires_at")
+                .eq("isp_id", body.isp_id)
+                .in("status", ["active", "rescued"]);
+            for (const v of activeVouchers || []) {
+                const base = v.expires_at && new Date(v.expires_at) > new Date() ? new Date(v.expires_at) : new Date();
+                base.setDate(base.getDate() + days);
+                await supabase.from("hotspot_vouchers").update({ expires_at: base.toISOString() }).eq("id", v.id);
+                updatedCount++;
+            }
+            return NextResponse.json({ success: true, message: `Compensated ${updatedCount} subscriber(s) by +${days} day(s).` });
+        }
+
+        // Bulk CSV Import branch
+        if (Array.isArray(body.subscribers)) {
+            const ispId = body.isp_id || null;
+            const { data: routers } = await supabase.from("mikrotik_routers").select("id, name");
+            const routerNameMap = new Map<string, number>();
+            for (const r of routers || []) {
+                if (r.name) routerNameMap.set(String(r.name).trim().toLowerCase(), Number(r.id));
+            }
+
+            const rowsToInsert = body.subscribers.map((row: any) => {
+                const fullName =
+                    [row.first_name, row.last_name].filter(Boolean).join(" ").trim() ||
+                    row.full_name ||
+                    row.name ||
+                    row.phone ||
+                    "Subscriber";
+                const rec: Record<string, any> = {
+                    full_name: fullName,
+                    phone: String(row.phone || "N/A").trim(),
+                    plan: row.package || row.plan || "Basic",
+                    status: "Active",
+                    role: "subscriber",
+                };
+                if (row.name || row.username) rec.username = String(row.name || row.username).trim();
+                if (row.email) rec.email = String(row.email).trim();
+                if (ispId) rec.isp_id = ispId;
+                if (row.type) rec.connection_type = String(row.type).toLowerCase().includes("hotspot") ? "hotspot" : "pppoe";
+                if (row.password) rec.pppoe_password = String(row.password);
+                if (row.account_number) rec.id_number = String(row.account_number);
+                if (row.comment) rec.address = String(row.comment);
+                if (row.expiry) {
+                    const dt = new Date(row.expiry);
+                    if (!isNaN(dt.getTime())) rec.expiry_date = dt.toISOString();
+                }
+                if (row.nas) {
+                    const matchedId = routerNameMap.get(String(row.nas).trim().toLowerCase());
+                    if (matchedId) rec.router_id = matchedId;
+                }
+                return rec;
+            });
+
+            if (rowsToInsert.length === 0) {
+                return NextResponse.json({ error: "No valid rows found in CSV." }, { status: 400 });
+            }
+
+            let { data, error } = await supabase.from("profiles").insert(rowsToInsert).select();
+            if (error && (error.code === "PGRST204" || error.message?.includes("column"))) {
+                const stripped = rowsToInsert.map((r: any) => ({
+                    full_name: r.full_name,
+                    phone: r.phone,
+                    plan: r.plan,
+                    status: r.status,
+                    ...(r.email ? { email: r.email } : {}),
+                    ...(r.username ? { username: r.username } : {}),
+                    ...(r.isp_id ? { isp_id: r.isp_id } : {}),
+                    ...(r.address ? { address: r.address } : {}),
+                    ...(r.id_number ? { id_number: r.id_number } : {}),
+                }));
+                const fb = await supabase.from("profiles").insert(stripped).select();
+                data = fb.data;
+                error = fb.error;
+            }
+            if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+            return NextResponse.json({
+                success: true,
+                imported: (data || []).length,
+                message: `Successfully imported ${(data || []).length} subscriber(s).`,
+                subscribers: data || [],
+            });
+        }
+
         const {
             full_name,
             email,
@@ -311,8 +413,6 @@ export async function POST(request: Request) {
                 { status: 400 }
             );
         }
-
-        const supabase = getAdminClient();
 
         // Build the subscriber record
         const newSubscriber: Record<string, any> = {

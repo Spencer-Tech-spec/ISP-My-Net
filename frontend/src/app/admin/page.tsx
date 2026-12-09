@@ -34,11 +34,19 @@ export default function AdminDashboard() {
     const [liveStats, setLiveStats] = useState({
         totalUsers: 0,
         revenue: 0,
+        revenueToday: 0,
         pppoeRev: 0,
         hotspotRev: 0,
         active: 0,
-        pending: 0
+        pending: 0,
+        smsCredits: 0,
     });
+    const [setupStatus, setSetupStatus] = useState({
+        hasPlan: false,
+        hasRouter: false,
+        hasSubscriber: false,
+    });
+    const [openSetupStep, setOpenSetupStep] = useState<number>(1);
     const [routerConfig, setRouterConfig] = useState<{ isConfigured: boolean; host: string; name: string; status: string }>({
         isConfigured: false,
         host: "Not Configured",
@@ -100,30 +108,74 @@ export default function AdminDashboard() {
             const pppoeSum = Math.max(0, totalRevenue - hotspotFromTx);
 
             const now = new Date();
+            const todayStr = now.toISOString().slice(0, 10);
+            const revenueToday = (payments as any[])?.reduce((acc: number, curr: any) => {
+                return String(curr.created_at || "").startsWith(todayStr)
+                    ? acc + (Number(curr.amount) || 0)
+                    : acc;
+            }, 0) || 0;
+
             const activeVoucherCount = (vouchers as any[])?.filter((v: any) => {
                 if (!["active", "rescued"].includes(String(v.status || "").toLowerCase())) return false;
                 return !v.expires_at || new Date(v.expires_at) > now;
             }).length || 0;
 
+            // Fetch ISP SMS credits & setup checklist status
+            let smsCreditsCount = 0;
+            if (ispId) {
+                const { data: tenantRow } = await supabase
+                    .from("isp_tenants")
+                    .select("sms_balance_kes, sms_cost_per_msg")
+                    .eq("id", ispId)
+                    .maybeSingle();
+                if (tenantRow) {
+                    const cost = Number(tenantRow.sms_cost_per_msg) || 2;
+                    smsCreditsCount = Math.floor((Number(tenantRow.sms_balance_kes) || 0) / cost);
+                }
+            }
+
+            // Linked MikroTik routers scoped by ISP (or all for Super Admin)
+            let routerQuery = supabase.from("mikrotik_routers").select("id, name, host, status, isp_id").order("id", { ascending: true });
+            if (!isSuperAdmin && ispId) routerQuery = routerQuery.eq("isp_id", ispId);
+            const { data: routersList } = await routerQuery;
+            const routerIds = (routersList || []).map((r: any) => r.id);
+
+            // Check plans
+            let hasPlanFlag = false;
+            try {
+                if (!isSuperAdmin && routerIds.length > 0) {
+                    const pRes = await fetch(`/api/packages?router_id=${routerIds[0]}`);
+                    if (pRes.ok) {
+                        const pj = await pRes.json();
+                        hasPlanFlag = Array.isArray(pj.packages) && pj.packages.length > 0;
+                    }
+                } else {
+                    const pRes = await fetch("/api/packages");
+                    if (pRes.ok) {
+                        const pj = await pRes.json();
+                        hasPlanFlag = Array.isArray(pj.packages) && pj.packages.length > 0;
+                    }
+                }
+            } catch (_) {}
+
+            setSetupStatus({
+                hasPlan: hasPlanFlag,
+                hasRouter: (routersList || []).length > 0,
+                hasSubscriber: (userCount || 0) + (vouchers?.length || 0) > 0,
+            });
+
             setLiveStats({
                 totalUsers: userCount || 0,
                 revenue: Math.max(totalRevenue, hotspotFromVouchers),
+                revenueToday,
                 pppoeRev: pppoeSum,
                 hotspotRev: hotspotSum,
                 active: activeVoucherCount || (userCount || 0),
-                pending: 0
+                pending: 0,
+                smsCredits: smsCreditsCount,
             });
 
             setLiveTransactions(recentTxs || []);
-
-            // 4. Check linked MikroTik routers (Super Admin checks mikrotik_routers; ISP Owner checks their tenant config first)
-            const { data: routersList } = isSuperAdmin
-                ? await supabase
-                    .from("mikrotik_routers")
-                    .select("id, name, host, status")
-                    .order("id", { ascending: true })
-                    .limit(1)
-                : { data: null };
 
             if (routersList && routersList.length > 0) {
                 const r = routersList[0];
@@ -172,9 +224,92 @@ export default function AdminDashboard() {
     // Derived Real Financials
     const grossRevenue = liveStats.revenue;
     const platformFee3Percent = grossRevenue * 0.03;
+    const setupDoneCount = [setupStatus.hasPlan, setupStatus.hasRouter, setupStatus.hasSubscriber].filter(Boolean).length;
 
     return (
-        <div className="space-y-8 animate-in fade-in duration-500 pb-12">
+        <div className="space-y-6 animate-in fade-in duration-500 pb-12">
+            {/* ─── Onboarding Checklist ("Set up your account — X of 3 done") ── */}
+            {setupDoneCount < 3 && (
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                            <h3 className="text-base font-black text-slate-900">Set up your account</h3>
+                            <p className="text-xs text-slate-500 font-semibold">{setupDoneCount} of 3 done</p>
+                        </div>
+                        <div className="w-full sm:w-48 h-2 bg-slate-100 rounded-full overflow-hidden">
+                            <div
+                                className="h-full bg-orange-500 transition-all duration-500"
+                                style={{ width: `${Math.round((setupDoneCount / 3) * 100)}%` }}
+                            />
+                        </div>
+                    </div>
+
+                    <div className="divide-y divide-slate-100 border border-slate-100 rounded-xl overflow-hidden">
+                        {[
+                            {
+                                step: 1,
+                                done: setupStatus.hasPlan,
+                                title: "Create your first plan",
+                                desc: "Plans are what your customers buy: a speed, a price and how long it lasts.",
+                                cta: "Create your first plan",
+                                href: "/admin/network?tab=packages",
+                            },
+                            {
+                                step: 2,
+                                done: setupStatus.hasRouter,
+                                title: "Register a router",
+                                desc: "Link your MikroTik router so captive portal, PPPoE, and payments go live.",
+                                cta: "Link a MikroTik",
+                                href: "/admin/network/create",
+                            },
+                            {
+                                step: 3,
+                                done: setupStatus.hasSubscriber,
+                                title: "Add your subscribers",
+                                desc: "Add PPPoE/Hotspot customers manually or bulk import via CSV.",
+                                cta: "Add subscribers",
+                                href: "/admin/users",
+                            },
+                        ].map((item) => {
+                            const expanded = openSetupStep === item.step;
+                            return (
+                                <div key={item.step} className="p-4 bg-white">
+                                    <button
+                                        type="button"
+                                        onClick={() => setOpenSetupStep(expanded ? 0 : item.step)}
+                                        className="w-full flex items-center justify-between text-left gap-3"
+                                    >
+                                        <div className="flex items-center gap-3">
+                                            <span className={`w-6 h-6 rounded-full text-xs font-black flex items-center justify-center shrink-0 ${
+                                                item.done
+                                                    ? "bg-emerald-500 text-white"
+                                                    : "border border-slate-300 text-slate-600"
+                                            }`}>
+                                                {item.done ? "✓" : item.step}
+                                            </span>
+                                            <span className={`text-sm font-bold ${item.done ? "text-slate-400 line-through" : "text-slate-900"}`}>
+                                                {item.title}
+                                            </span>
+                                        </div>
+                                        <span className="text-xs font-semibold text-slate-400">{expanded ? "▲" : "▼"}</span>
+                                    </button>
+                                    {expanded && (
+                                        <div className="mt-3 pl-9 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                            <p className="text-xs text-slate-500">{item.desc}</p>
+                                            <Link
+                                                href={item.href}
+                                                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-orange-500 hover:bg-orange-600 text-white text-xs font-black shrink-0 transition"
+                                            >
+                                                {item.cta} &rarr;
+                                            </Link>
+                                        </div>
+                                    )}
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+            )}
             {/* ─── Top Control Header ────────────────────────────────────────── */}
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-6 rounded-3xl border border-slate-200 shadow-xs">
                 <div>
@@ -235,38 +370,46 @@ export default function AdminDashboard() {
             </div>
 
             {/* ─── 1. Clean SaaS Financial KPI Strip ────────────────────────── */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 bg-white rounded-2xl border border-slate-200 divide-y lg:divide-y-0 lg:divide-x divide-slate-100 shadow-xs">
+            <div className="grid grid-cols-2 lg:grid-cols-5 bg-white rounded-2xl border border-slate-200 divide-y lg:divide-y-0 lg:divide-x divide-slate-100 shadow-xs">
                 <div className="p-5">
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">AMOUNT RECEIVED</p>
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">REVENUE TODAY</p>
+                    <p className="text-2xl font-black text-slate-900 mt-1">
+                        Ksh {liveStats.revenueToday.toLocaleString()}
+                    </p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">since midnight</p>
+                    <div className="mt-2 h-0.5 w-full bg-orange-500/80 rounded-full" />
+                </div>
+                <div className="p-5">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">TOTAL RECEIVED</p>
                     <p className="text-2xl font-black text-slate-900 mt-1">
                         Ksh {grossRevenue.toLocaleString(undefined, { maximumFractionDigits: 0 })}
                     </p>
                     <p className="text-[11px] text-slate-400 mt-0.5">
-                        Hotspot Ksh {liveStats.hotspotRev.toLocaleString()} · PPPoE Ksh {liveStats.pppoeRev.toLocaleString()}
+                        Pay Platform: Ksh {platformFee3Percent.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </p>
+                    <div className="mt-2 h-0.5 w-full bg-purple-500/80 rounded-full" />
                 </div>
                 <div className="p-5">
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">TO PAY PLATFORM (3%)</p>
-                    <p className="text-2xl font-black text-slate-900 mt-1">
-                        Ksh {platformFee3Percent.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                    </p>
-                    <Link href="/billing" className="text-[11px] font-bold text-blue-600 hover:underline mt-0.5 inline-block">
-                        Settle platform fee &rarr;
-                    </Link>
-                </div>
-                <div className="p-5">
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">NET EARNINGS (97%)</p>
-                    <p className="text-2xl font-black text-emerald-600 mt-1">
-                        Ksh {(grossRevenue - platformFee3Percent).toLocaleString(undefined, { maximumFractionDigits: 0 })}
-                    </p>
-                    <p className="text-[11px] text-slate-400 mt-0.5">direct to your Paybill / Till</p>
-                </div>
-                <div className="p-5">
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">ACTIVE SUBSCRIBERS</p>
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">ACTIVE SUBSCRIPTIONS</p>
                     <p className="text-2xl font-black text-slate-900 mt-1">{liveStats.active}</p>
-                    <Link href="/admin/users" className="text-[11px] font-bold text-blue-600 hover:underline mt-0.5 inline-block">
-                        View subscribers &rarr;
+                    <p className="text-[11px] text-slate-400 mt-0.5">currently valid</p>
+                    <div className="mt-2 h-0.5 w-full bg-emerald-500/80 rounded-full" />
+                </div>
+                <div className="p-5">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">ONLINE NOW</p>
+                    <p className="text-2xl font-black text-slate-900 mt-1">{liveStats.active}</p>
+                    <Link href="/admin/sessions" className="text-[11px] font-bold text-orange-600 hover:underline mt-0.5 inline-block">
+                        Live sessions &rarr;
                     </Link>
+                    <div className="mt-2 h-0.5 w-full bg-orange-500/80 rounded-full" />
+                </div>
+                <div className="p-5 col-span-2 lg:col-span-1">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">SMS CREDITS</p>
+                    <p className="text-2xl font-black text-slate-900 mt-1">{liveStats.smsCredits}</p>
+                    <Link href="/admin/settings?tab=notifications" className="text-[11px] font-bold text-orange-600 hover:underline mt-0.5 inline-block">
+                        {liveStats.smsCredits <= 5 ? "Low — top up soon →" : "Alerts wallet →"}
+                    </Link>
+                    <div className="mt-2 h-0.5 w-full bg-orange-500/80 rounded-full" />
                 </div>
             </div>
 
