@@ -6,11 +6,24 @@ from fastapi import APIRouter, HTTPException, Depends, status
 from pydantic import BaseModel, EmailStr
 from typing import Optional
 import re
+import os
 import uuid
+import logging
+from supabase import create_client, Client
 from app.database import supabase
 from app.utils.tenant import get_current_user, get_tenant_context, TenantContext, require_owner
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/saas", tags=["SaaS Auth"])
+
+
+def get_fresh_admin_client() -> Client:
+    """Creates an isolated Supabase client with pure service_role auth (never polluted by user sign-ins)."""
+    url = os.getenv("SUPABASE_URL")
+    key = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+    if url and key:
+        return create_client(url, key)
+    return supabase
 
 
 # ─── Models ────────────────────────────────────────────────────────────────────
@@ -79,12 +92,14 @@ def ensure_unique_slug(base_slug: str) -> str:
 @router.post("/register-isp", status_code=status.HTTP_201_CREATED)
 async def register_isp(req: RegisterISPRequest):
     """
-    Step 1 of ISP onboarding: creates the ISP tenant and owner user.
-    Starts a 14-day free trial automatically.
+    Step 1 of ISP onboarding: creates the ISP tenant and owner user
+    on the Pure 3% Revenue Share model.
     """
+    admin_db = get_fresh_admin_client()
+
     # Validate plan with resilient connection handling
     try:
-        plan_check = supabase.table("subscription_plans").select("id").eq("id", req.plan_id).execute()
+        plan_check = admin_db.table("subscription_plans").select("id").eq("id", req.plan_id).execute()
         if not plan_check.data and req.plan_id not in ("revenue_share_3", "starter", "standard", "enterprise"):
             raise HTTPException(status_code=400, detail=f"Invalid plan: {req.plan_id}")
     except HTTPException:
@@ -97,15 +112,14 @@ async def register_isp(req: RegisterISPRequest):
                 detail="Database connection error: Cannot reach Supabase (DNS resolution failed). Your Supabase project may be paused in your Supabase dashboard. Please go to https://supabase.com/dashboard and click 'Restore project' (or verify your SUPABASE_URL in backend/.env)."
             )
 
-
     # Auto-generate password if none provided
     import string, random
     if not req.owner_password:
         req.owner_password = ''.join(random.choices(string.ascii_letters + string.digits + "!@#$%^&*", k=12))
 
-    # Create Supabase auth user for the ISP owner
+    # Create Supabase auth user using isolated admin client (prevents session_id JWT contamination)
     try:
-        auth_response = supabase.auth.admin.create_user({
+        auth_response = admin_db.auth.admin.create_user({
             "email": req.owner_email,
             "password": req.owner_password,
             "email_confirm": True,
@@ -124,18 +138,18 @@ async def register_isp(req: RegisterISPRequest):
             )
         if "already registered" in err.lower() or "already exists" in err.lower():
             # Check if an active tenant already exists for this email
-            existing_tenant = supabase.table("isp_tenants").select("id").eq("owner_email", req.owner_email).execute()
+            existing_tenant = admin_db.table("isp_tenants").select("id").eq("owner_email", req.owner_email).execute()
             if existing_tenant.data:
                 raise HTTPException(status_code=409, detail="An account with this email already exists. Please log in.")
             
             # Interrupted registration recovery: user was created in auth but tenant failed
             try:
-                users = supabase.auth.admin.list_users()
+                users = admin_db.auth.admin.list_users()
                 matching_user = next((u for u in users if u.email == req.owner_email), None)
                 if matching_user:
                     owner_id = matching_user.id
                     if req.owner_password:
-                        supabase.auth.admin.update_user_by_id(owner_id, {
+                        admin_db.auth.admin.update_user_by_id(owner_id, {
                             "password": req.owner_password,
                             "user_metadata": {
                                 "full_name": req.owner_name,
@@ -155,17 +169,12 @@ async def register_isp(req: RegisterISPRequest):
     base_slug = generate_slug(req.company_name)
     slug = ensure_unique_slug(base_slug)
 
-    # Calculate trial end date (14-day free trial)
-    from datetime import datetime, timedelta
-    now = datetime.utcnow()
-    trial_end = (now + timedelta(days=14)).isoformat()
-
     # Ensure subscription plan exists in DB (avoid foreign key violation)
     try:
         chosen_plan = req.plan_id or "revenue_share_3"
-        plan_check = supabase.table("subscription_plans").select("id").eq("id", chosen_plan).execute()
+        plan_check = admin_db.table("subscription_plans").select("id").eq("id", chosen_plan).execute()
         if not plan_check.data:
-            supabase.table("subscription_plans").upsert({
+            admin_db.table("subscription_plans").upsert({
                 "id": "revenue_share_3",
                 "name": "Revenue Share (3%)",
                 "price_monthly": 0,
@@ -191,9 +200,9 @@ async def register_isp(req: RegisterISPRequest):
     except Exception as pe:
         logger.warning(f"Subscription plan check warning: {pe}")
 
-    # Create the ISP tenant record
+    # Create the ISP tenant record (immediately active on Pure 3% Revenue Share)
     try:
-        tenant_response = supabase.table("isp_tenants").insert({
+        tenant_response = admin_db.table("isp_tenants").insert({
             "company_name": req.company_name,
             "slug": slug,
             "owner_id": owner_id,
@@ -201,9 +210,7 @@ async def register_isp(req: RegisterISPRequest):
             "phone": req.phone,
             "county": req.county,
             "plan_id": req.plan_id,
-            "subscription_status": "trial",
-            "trial_ends_at": trial_end,
-            "subscription_ends_at": trial_end,
+            "subscription_status": "active",
             "temp_password": req.owner_password,
         }).execute()
 
@@ -214,31 +221,31 @@ async def register_isp(req: RegisterISPRequest):
 
         # Tag owner's auth metadata and profile row with their isp_id for strict tenant isolation
         try:
-            supabase.auth.admin.update_user_by_id(owner_id, {
+            admin_db.auth.admin.update_user_by_id(owner_id, {
                 "user_metadata": {
                     "full_name": req.owner_name,
                     "role": "isp_owner",
                     "isp_id": tenant_id,
                 }
             })
-            supabase.table("profiles").update({"isp_id": tenant_id}).eq("id", owner_id).execute()
+            admin_db.table("profiles").update({"isp_id": tenant_id}).eq("id", owner_id).execute()
         except Exception as meta_err:
             logger.warning(f"Non-fatal metadata isp_id sync warning: {meta_err}")
     except Exception as e:
         # Rollback: delete the profile and auth user we just created
         try:
-            supabase.table("profiles").delete().eq("id", owner_id).execute()
+            admin_db.table("profiles").delete().eq("id", owner_id).execute()
         except Exception:
             pass
         try:
-            supabase.auth.admin.delete_user(owner_id)
+            admin_db.auth.admin.delete_user(owner_id)
         except Exception:
             pass
         raise HTTPException(status_code=500, detail=f"Failed to create ISP tenant: {str(e)}")
 
     # Assign the 'owner' role to this user
     try:
-        supabase.table("isp_staff_roles").insert({
+        admin_db.table("isp_staff_roles").insert({
             "isp_id": tenant_id,
             "user_id": owner_id,
             "role": "owner",
@@ -248,7 +255,7 @@ async def register_isp(req: RegisterISPRequest):
 
     # Create profile for the owner
     try:
-        supabase.table("profiles").upsert({
+        admin_db.table("profiles").upsert({
             "id": owner_id,
             "full_name": req.owner_name,
             "role": "admin",
@@ -259,19 +266,19 @@ async def register_isp(req: RegisterISPRequest):
 
     return {
         "status": "success",
-        "message": f"Welcome to ISP Cloud! Your 14-day free trial has started.",
+        "message": "Welcome to ISP Cloud! Your account is active on the Pure 3% Revenue Share model.",
         "isp_id": tenant_id,
         "slug": slug,
-        "trial_ends": "14 days from now",
         "next_step": "Complete your setup at /onboarding",
     }
 
 
 @router.post("/login")
 async def saas_login(req: LoginRequest):
-    """Resilient login endpoint that authenticates via Supabase server-side."""
+    """Resilient login endpoint that uses an isolated Supabase client so singleton auth never mutates."""
     try:
-        auth_res = supabase.auth.sign_in_with_password({
+        login_client = get_fresh_admin_client()
+        auth_res = login_client.auth.sign_in_with_password({
             "email": req.email.strip(),
             "password": req.password.strip(),
         })

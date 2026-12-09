@@ -82,18 +82,18 @@ function SignupForm() {
   return (
     <form onSubmit={handleSubmit} className="space-y-5">
       {/* 3% Revenue Sharing Plan Badge */}
-      <div className="p-4 rounded-2xl border border-blue-500/40 bg-gradient-to-r from-blue-950/40 via-indigo-950/30 to-blue-950/40 backdrop-blur-sm flex items-center justify-between mb-2 shadow-lg shadow-blue-950/40">
+      <div className="p-4 rounded-2xl border border-purple-500/40 bg-gradient-to-r from-purple-950/60 via-orange-950/30 to-emerald-950/40 backdrop-blur-sm flex items-center justify-between mb-2 shadow-lg">
         <div>
           <div className="flex items-center gap-2">
             <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
-            <span className="text-[11px] font-bold uppercase tracking-wider text-blue-400">Pure 3% Revenue Model</span>
+            <span className="text-[11px] font-bold uppercase tracking-wider text-orange-400">Pure 3% Revenue Model</span>
           </div>
           <div className="font-extrabold text-white text-base mt-0.5">3% Monthly Revenue Share</div>
-          <p className="text-xs text-slate-400 mt-0.5">Pay only 3% of collected revenue • Zero upfront fixed monthly fees</p>
+          <p className="text-xs text-purple-200/70 mt-0.5">Pay only 3% of collected revenue • Zero upfront fixed monthly fees</p>
         </div>
         <div className="text-right shrink-0">
           <span className="inline-block px-3 py-1 rounded-full text-xs font-black bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-            14-Day Free Trial
+            Zero Upfront Fee
           </span>
         </div>
       </div>
@@ -176,9 +176,9 @@ function SignupForm() {
 
       <button
         type="submit" disabled={loading}
-        className="w-full py-3.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 disabled:opacity-60 disabled:cursor-not-allowed rounded-xl font-bold text-sm transition-all shadow-lg shadow-blue-500/25 flex items-center justify-center gap-2"
+        className="w-full py-3.5 bg-gradient-to-r from-purple-600 via-orange-500 to-orange-500 hover:from-purple-500 hover:to-orange-400 disabled:opacity-60 disabled:cursor-not-allowed rounded-xl font-bold text-sm transition-all shadow-lg shadow-orange-500/25 flex items-center justify-center gap-2"
       >
-        {loading ? <><Loader2 className="w-4 h-4 animate-spin" /> Creating account...</> : "Start Free 14-Day Trial"}
+        {loading ? <><Loader2 className="w-4 h-4 animate-spin" /> Creating account...</> : "Create ISP Account"}
       </button>
 
       <p className="text-center text-xs text-slate-600">
@@ -192,24 +192,24 @@ function SignupForm() {
 
 export default function SignupPage() {
   return (
-    <div className="min-h-screen bg-[#060918] flex items-center justify-center p-6">
-      <div className="absolute top-1/4 left-1/3 w-80 h-80 bg-blue-600/15 rounded-full blur-3xl pointer-events-none" />
-      <div className="absolute bottom-1/4 right-1/3 w-80 h-80 bg-indigo-600/15 rounded-full blur-3xl pointer-events-none" />
+    <div className="min-h-screen bg-[#120826] flex items-center justify-center p-6">
+      <div className="absolute top-1/4 left-1/3 w-80 h-80 bg-purple-600/20 rounded-full blur-3xl pointer-events-none" />
+      <div className="absolute bottom-1/4 right-1/3 w-80 h-80 bg-orange-500/15 rounded-full blur-3xl pointer-events-none" />
 
       <div className="w-full max-w-md relative z-10">
         {/* Logo */}
         <div className="text-center mb-8">
           <Link href="/" className="inline-flex items-center gap-2 mb-6">
-            <div className="w-10 h-10 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center shadow-lg shadow-blue-500/30">
+            <div className="w-10 h-10 bg-gradient-to-br from-purple-600 via-orange-500 to-emerald-500 rounded-xl flex items-center justify-center shadow-lg shadow-purple-500/30">
               <Zap className="w-5 h-5 text-white" />
             </div>
             <span className="text-xl font-bold text-white">ISP Cloud</span>
           </Link>
           <h1 className="text-3xl font-black text-white">Register your ISP</h1>
-          <p className="text-slate-400 mt-2 text-sm">14-day free trial · No credit card needed</p>
+          <p className="text-purple-200/70 mt-2 text-sm">Pure 3% revenue share · Zero upfront fees</p>
         </div>
 
-        <div className="bg-white/[0.03] border border-white/[0.08] rounded-3xl p-8">
+        <div className="bg-white/[0.03] border border-purple-500/20 rounded-3xl p-8">
           <Suspense fallback={<div className="text-center text-slate-400 py-8"><Loader2 className="w-6 h-6 animate-spin mx-auto" /></div>}>
             <SignupForm />
           </Suspense>
@@ -217,7 +217,7 @@ export default function SignupPage() {
 
         <p className="text-center text-slate-500 text-sm mt-6">
           Already have an account?{" "}
-          <Link href="/login" className="text-blue-400 hover:text-blue-300">Sign in</Link>
+          <Link href="/login" className="text-orange-400 hover:text-orange-300">Sign in</Link>
         </p>
       </div>
     </div>

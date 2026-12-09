@@ -190,17 +190,17 @@ export default function HomePage() {
           {/* Interactive Calculator + Main Offer Grid */}
           <div className="max-w-5xl mx-auto grid lg:grid-cols-12 gap-8 items-stretch mb-12">
             {/* Left: The 3% Plan Details (7 cols) */}
-            <div className="lg:col-span-7 rounded-3xl p-8 sm:p-10 border border-blue-500/40 bg-gradient-to-b from-blue-950/40 via-[#0a102a] to-[#060918] shadow-2xl shadow-blue-600/10 flex flex-col justify-between relative overflow-hidden">
-              <div className="absolute top-0 right-0 w-64 h-64 bg-blue-500/10 rounded-full blur-2xl pointer-events-none" />
+            <div className="lg:col-span-7 rounded-3xl p-8 sm:p-10 border border-purple-500/40 bg-gradient-to-b from-purple-950/50 via-[#1a0d33] to-[#120826] shadow-2xl shadow-purple-600/15 flex flex-col justify-between relative overflow-hidden">
+              <div className="absolute top-0 right-0 w-64 h-64 bg-orange-500/10 rounded-full blur-2xl pointer-events-none" />
 
               <div>
                 <div className="flex items-center justify-between mb-6">
-                  <div className="px-3.5 py-1 bg-blue-500/20 border border-blue-500/30 text-blue-300 rounded-full text-xs font-black tracking-wide uppercase">
+                  <div className="px-3.5 py-1 bg-purple-500/20 border border-purple-400/30 text-purple-200 rounded-full text-xs font-black tracking-wide uppercase">
                     All-Inclusive ISP Cloud
                   </div>
                   <span className="text-xs font-bold text-emerald-400 flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                    14-Day Free Trial Included
+                    Zero Fixed Monthly Fees
                   </span>
                 </div>
 
@@ -247,13 +247,13 @@ export default function HomePage() {
               <div>
                 <Link
                   href="/signup?plan=revenue_share_3"
-                  className="w-full py-4 px-6 bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-500 hover:from-blue-500 hover:to-indigo-500 text-white rounded-2xl font-bold text-base transition-all shadow-xl shadow-blue-500/25 flex items-center justify-center gap-2 group"
+                  className="w-full py-4 px-6 bg-gradient-to-r from-purple-600 via-orange-500 to-orange-500 hover:from-purple-500 hover:to-orange-400 text-white rounded-2xl font-bold text-base transition-all shadow-xl shadow-orange-500/25 flex items-center justify-center gap-2 group"
                 >
-                  <span>Start 14-Day Free Trial</span>
+                  <span>Get Started Free</span>
                   <ArrowRight className="w-5 h-5 group-hover:translate-x-1 transition-transform" />
                 </Link>
-                <p className="text-center text-xs text-slate-500 mt-3 font-medium">
-                  No credit card required • Instant setup • Cancel anytime
+                <p className="text-center text-xs text-purple-200/60 mt-3 font-medium">
+                  No upfront fee • Instant setup • Pay only when you earn
                 </p>
               </div>
             </div>
@@ -394,12 +394,12 @@ export default function HomePage() {
       {/* ── CTA BANNER ── */}
       <section className="py-24">
         <div className="container mx-auto px-6">
-          <div className="relative rounded-3xl overflow-hidden bg-gradient-to-r from-blue-600 to-indigo-700 p-12 text-center">
+          <div className="relative rounded-3xl overflow-hidden bg-gradient-to-r from-purple-700 via-orange-600 to-emerald-600 p-12 text-center">
             <div className="absolute inset-0 bg-[url('/grid.svg')] opacity-10" />
             <Building2 className="w-12 h-12 mx-auto mb-6 opacity-80" />
             <h2 className="text-3xl md:text-4xl font-black mb-4">Ready to modernize your ISP?</h2>
-            <p className="text-blue-100 mb-8 max-w-xl mx-auto">Join ISPs across Kenya using ISP Cloud. Start your free 14-day trial today — no card needed.</p>
-            <Link href="/signup" className="inline-flex items-center gap-2 px-8 py-4 bg-white text-blue-700 rounded-2xl font-bold hover:bg-blue-50 transition-all shadow-xl">
+            <p className="text-white/90 mb-8 max-w-xl mx-auto">Join ISPs across Kenya using ISP Cloud. Pay strictly 3% when subscribers pay — zero upfront cost.</p>
+            <Link href="/signup" className="inline-flex items-center gap-2 px-8 py-4 bg-white text-purple-700 rounded-2xl font-bold hover:bg-purple-50 transition-all shadow-xl">
               Get Started Free <ArrowRight className="w-5 h-5" />
             </Link>
           </div>
@@ -410,7 +410,7 @@ export default function HomePage() {
       <footer className="border-t border-white/5 py-12">
         <div className="container mx-auto px-6 flex flex-col md:flex-row items-center justify-between gap-6 text-sm text-slate-500">
           <div className="flex items-center gap-2">
-            <div className="w-7 h-7 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-lg flex items-center justify-center">
+            <div className="w-7 h-7 bg-gradient-to-br from-purple-600 via-orange-500 to-emerald-500 rounded-lg flex items-center justify-center">
               <Zap className="w-4 h-4 text-white" />
             </div>
             <span className="font-bold text-slate-400">ISP Cloud</span>
