@@ -17,16 +17,17 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   maximumScale: 5,
-  themeColor: "#0d0f0e",
+  themeColor: "#0b0f17",
 };
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://www.ispmynet.site"),
-  title: "My Net — ISP Billing & Network Management Platform",
+  title: "ISP My Net — Manage • Connect • Grow",
   description:
     "ISP billing software and network automation in one platform. Automate M-Pesa billing, manage MikroTik Hotspot & PPPoE routers, and customize your captive portal free. 3% revenue share pricing.",
-  applicationName: "My Net",
+  applicationName: "ISP My Net",
   keywords: [
+    "ISP My Net",
     "My Net",
     "ISP billing software Kenya",
     "M-Pesa ISP billing",
@@ -35,30 +36,33 @@ export const metadata: Metadata = {
     "SmartOLT",
     "captive portal Kenya",
   ],
-  authors: [{ name: "My Net" }],
+  authors: [{ name: "ISP My Net" }],
   alternates: {
     canonical: "/",
   },
   icons: {
-    icon: [{ url: "/icon.svg", type: "image/svg+xml" }],
-    shortcut: "/icon.svg",
-    apple: "/icon.svg",
+    icon: [
+      { url: "/icon.svg", type: "image/svg+xml" },
+      { url: "/emblem.png", type: "image/png", sizes: "512x512" },
+    ],
+    shortcut: "/emblem.png",
+    apple: "/apple-icon.png",
   },
   openGraph: {
-    title: "My Net — ISP Billing & Network Management Platform",
+    title: "ISP My Net — Manage • Connect • Grow",
     description:
       "Bill subscribers automatically with M-Pesa, manage MikroTik routers & captive portals, and only pay 3% when you collect.",
     url: "https://www.ispmynet.site",
-    siteName: "My Net",
+    siteName: "ISP My Net",
     type: "website",
-    images: [{ url: "/icon.svg", width: 64, height: 64, alt: "My Net Logo" }],
+    images: [{ url: "/logo.png", width: 980, height: 603, alt: "ISP My Net Logo" }],
   },
   twitter: {
-    card: "summary",
-    title: "My Net — ISP Billing & Network Management Platform",
+    card: "summary_large_image",
+    title: "ISP My Net — Manage • Connect • Grow",
     description:
       "ISP billing software and network automation for Kenyan ISPs. Pure 3% revenue share.",
-    images: ["/icon.svg"],
+    images: ["/logo.png"],
   },
 };
 
@@ -70,9 +74,9 @@ export default function RootLayout({
   const jsonLd = {
     "@context": "https://schema.org",
     "@type": "Organization",
-    name: "My Net",
+    name: "ISP My Net",
     url: "https://www.ispmynet.site",
-    logo: "https://www.ispmynet.site/icon.svg",
+    logo: "https://www.ispmynet.site/logo.png",
   };
 
   return (

@@ -88,8 +88,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
     const backendUrl =
         typeof window !== "undefined" &&
-        window.location.hostname !== "localhost" &&
-        window.location.hostname !== "127.0.0.1"
+            window.location.hostname !== "localhost" &&
+            window.location.hostname !== "127.0.0.1"
             ? "/backend-api"
             : process.env.NEXT_PUBLIC_BACKEND_URL || process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
@@ -158,7 +158,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                                     user_metadata: decoded.user_metadata || {}
                                 } as any;
                             }
-                        } catch (_) {}
+                        } catch (_) { }
                     }
                     if (!user) {
                         setLoading(false);
@@ -207,7 +207,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                             }
                         }
                     }
-                } catch (_) {}
+                } catch (_) { }
             } catch (err) {
                 console.warn("Auth check warning:", err);
             } finally {
@@ -413,11 +413,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                                                         key={sub.href}
                                                         href={sub.href}
                                                         onClick={closeMobile}
-                                                        className={`block px-2.5 py-1.5 rounded-lg text-xs transition ${
-                                                            active
+                                                        className={`block px-2.5 py-1.5 rounded-lg text-xs transition ${active
                                                                 ? "bg-orange-50 text-orange-600 font-bold"
                                                                 : "text-slate-500 hover:text-slate-900 hover:bg-slate-50 font-medium"
-                                                        }`}
+                                                            }`}
                                                     >
                                                         {sub.label}
                                                     </Link>
@@ -434,11 +433,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                                 key={item.href}
                                 href={item.href}
                                 onClick={closeMobile}
-                                className={`flex items-center gap-3 px-3 py-2 rounded-xl text-xs transition-all ${
-                                    active
+                                className={`flex items-center gap-3 px-3 py-2 rounded-xl text-xs transition-all ${active
                                         ? "bg-orange-500 text-white shadow-sm font-bold"
                                         : "text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-semibold"
-                                }`}
+                                    }`}
                             >
                                 <span className={active ? "text-white" : "text-slate-400"}>{item.icon}</span>
                                 {expanded && <span>{item.label}</span>}
@@ -475,18 +473,15 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
             {/* Mobile Drawer */}
             <aside
-                className={`fixed top-0 bottom-0 left-0 w-72 max-w-[85vw] bg-white border-r border-slate-200 flex flex-col z-50 transition-transform duration-300 md:hidden ${
-                    mobileMenuOpen ? "translate-x-0 shadow-2xl" : "-translate-x-full"
-                }`}
+                className={`fixed top-0 bottom-0 left-0 w-72 max-w-[85vw] bg-white border-r border-slate-200 flex flex-col z-50 transition-transform duration-300 md:hidden ${mobileMenuOpen ? "translate-x-0 shadow-2xl" : "-translate-x-full"
+                    }`}
             >
                 <div className="p-5 flex items-center justify-between border-b border-slate-100">
                     <div className="flex items-center gap-3 min-w-0">
                         {brandInfo.brand_logo_url ? (
                             <img src={brandInfo.brand_logo_url} alt="Logo" className="w-9 h-9 rounded-xl object-contain bg-slate-50 border border-slate-200 p-0.5 shrink-0" />
                         ) : (
-                            <div className="w-9 h-9 rounded-xl flex items-center justify-center shadow-md shrink-0" style={{ backgroundColor: brandInfo.brand_color }}>
-                                <ShieldCheck className="text-white w-5 h-5" />
-                            </div>
+                            <img src="/emblem.png" alt="ISP My Net" className="w-9 h-9 rounded-xl object-contain bg-white border border-slate-200 p-0.5 shrink-0" />
                         )}
                         <span className="font-bold text-lg tracking-tight text-slate-900 truncate">{brandInfo.network_name}</span>
                     </div>
@@ -528,9 +523,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                         {brandInfo.brand_logo_url ? (
                             <img src={brandInfo.brand_logo_url} alt="Logo" className="w-8 h-8 rounded-lg object-contain bg-slate-50 border border-slate-200 p-0.5 shrink-0" />
                         ) : (
-                            <div className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0" style={{ backgroundColor: brandInfo.brand_color }}>
-                                <ShieldCheck className="text-white w-5 h-5" />
-                            </div>
+                            <img src="/emblem.png" alt="ISP My Net" className="w-8 h-8 rounded-lg object-contain bg-white border border-slate-200 p-0.5 shrink-0" />
                         )}
                         <span className="font-bold text-lg tracking-tight truncate">{brandInfo.network_name}</span>
                     </div>
@@ -745,22 +738,20 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                                 <button
                                     type="button"
                                     onClick={() => setFreezeGateway("payhero")}
-                                    className={`p-3 rounded-xl border text-xs font-bold transition-all flex items-center justify-center gap-2 ${
-                                        freezeGateway === "payhero"
+                                    className={`p-3 rounded-xl border text-xs font-bold transition-all flex items-center justify-center gap-2 ${freezeGateway === "payhero"
                                             ? "border-blue-500 bg-blue-600/20 text-white ring-1 ring-blue-500"
                                             : "border-white/10 text-slate-400 hover:bg-white/5"
-                                    }`}
+                                        }`}
                                 >
                                     Express STK Push
                                 </button>
                                 <button
                                     type="button"
                                     onClick={() => setFreezeGateway("mpesa")}
-                                    className={`p-3 rounded-xl border text-xs font-bold transition-all flex items-center justify-center gap-2 ${
-                                        freezeGateway === "mpesa"
+                                    className={`p-3 rounded-xl border text-xs font-bold transition-all flex items-center justify-center gap-2 ${freezeGateway === "mpesa"
                                             ? "border-emerald-500 bg-emerald-600/20 text-white ring-1 ring-emerald-500"
                                             : "border-white/10 text-slate-400 hover:bg-white/5"
-                                    }`}
+                                        }`}
                                 >
                                     Direct Paybill
                                 </button>
@@ -792,11 +783,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                             </div>
 
                             {freezeMsg && (
-                                <div className={`p-3 rounded-xl text-xs font-medium ${
-                                    freezeMsg.type === "success"
+                                <div className={`p-3 rounded-xl text-xs font-medium ${freezeMsg.type === "success"
                                         ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
                                         : "bg-red-500/20 text-red-300 border border-red-500/30"
-                                }`}>
+                                    }`}>
                                     {freezeMsg.text}
                                 </div>
                             )}

@@ -125,8 +125,11 @@ export default function LoginPage() {
         <div className="min-h-screen flex items-center justify-center bg-slate-50 p-6">
             <div className="w-full max-w-md bg-white rounded-2xl shadow-xl border border-slate-100 p-8">
                 <div className="text-center mb-8">
+                    <Link href="/" className="inline-block mb-4">
+                        <img src="/logo.png" alt="ISP My Net" className="h-12 w-auto mx-auto object-contain" />
+                    </Link>
                     <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Welcome Back</h1>
-                    <p className="text-slate-600 mt-2 text-sm">Sign in to your My Net account</p>
+                    <p className="text-slate-600 mt-1 text-sm">Sign in to your ISP My Net account</p>
                 </div>
 
                 {error && (
