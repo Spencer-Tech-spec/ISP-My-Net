@@ -253,7 +253,7 @@ async def generate_router_script(router_id: int):
             print(f"Error fetching router: {e}")
 
     router_name = router_data.get("name", f"Router-{router_id}") if router_data else f"Router-{router_id}"
-    frontend_url = os.getenv("FRONTEND_URL", "https://isp-my-net-vkvs.vercel.app").rstrip("/")
+    frontend_url = os.getenv("FRONTEND_URL", "https://www.ispmynet.site").rstrip("/")
     raw_portal_url = router_data.get("portal_link") if router_data else None
     if not raw_portal_url or "localhost" in raw_portal_url:
         portal_url = f"{frontend_url}/hotspot?router={router_id}"
@@ -283,6 +283,8 @@ async def generate_router_script(router_id: int):
 
 # 4. Allow Walled Garden Access for Cloud Portal, Backend, Supabase & PayHero
 /ip hotspot walled-garden
+add dst-host="ispmynet.site" action=allow comment="Allow MyNet Domain"
+add dst-host="*.ispmynet.site" action=allow comment="Allow MyNet Subdomains"
 add dst-host="*.vercel.app" action=allow comment="Allow Vercel Portal"
 add dst-host="*.onrender.com" action=allow comment="Allow Render Backend"
 add dst-host="*.supabase.co" action=allow comment="Allow Supabase Cloud"

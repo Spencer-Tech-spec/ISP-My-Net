@@ -27,36 +27,88 @@ function mapTenantBranding(t: any) {
     };
 }
 
-export async function GET(request: Request) {
-    try {
-        const { searchParams } = new URL(request.url);
-        const ispId = searchParams.get("isp_id");
-        const routerId = searchParams.get("router_id");
-        const supabase = getAdminClient();
+async function resolveTenantRecord(
+    supabase: ReturnType<typeof getAdminClient>,
+    opts: { ispId?: string | null; ownerId?: string | null; ownerEmail?: string | null; routerId?: string | null }
+) {
+    let targetIspId = opts.ispId || null;
 
-        let targetIspId = ispId;
-        if (!targetIspId && routerId) {
-            const { data: rData } = await supabase
-                .from("mikrotik_routers")
-                .select("isp_id")
-                .eq("id", routerId)
-                .maybeSingle();
-            if (rData?.isp_id) targetIspId = String(rData.isp_id);
-        }
+    if (!targetIspId && opts.routerId) {
+        const { data: rData } = await supabase
+            .from("mikrotik_routers")
+            .select("isp_id")
+            .eq("id", opts.routerId)
+            .maybeSingle();
+        if (rData?.isp_id) targetIspId = String(rData.isp_id);
+    }
 
-        if (!targetIspId) {
-            return NextResponse.json({ branding: null });
-        }
-
-        const { data: tenant, error } = await supabase
+    if (targetIspId) {
+        const { data: byId } = await supabase
             .from("isp_tenants")
             .select("*")
             .eq("id", targetIspId)
             .maybeSingle();
+        if (byId) return byId;
 
-        if (error) {
-            return NextResponse.json({ error: error.message }, { status: 500 });
+        const { data: byOwnerAsId } = await supabase
+            .from("isp_tenants")
+            .select("*")
+            .eq("owner_id", targetIspId)
+            .limit(1)
+            .maybeSingle();
+        if (byOwnerAsId) return byOwnerAsId;
+    }
+
+    if (opts.ownerId) {
+        const { data: byOwner } = await supabase
+            .from("isp_tenants")
+            .select("*")
+            .eq("owner_id", opts.ownerId)
+            .limit(1)
+            .maybeSingle();
+        if (byOwner) return byOwner;
+    }
+
+    if (opts.ownerEmail) {
+        const { data: byEmail } = await supabase
+            .from("isp_tenants")
+            .select("*")
+            .ilike("owner_email", opts.ownerEmail)
+            .limit(1)
+            .maybeSingle();
+        if (byEmail) return byEmail;
+    }
+
+    return null;
+}
+
+export async function GET(request: Request) {
+    try {
+        const { searchParams } = new URL(request.url);
+        const listTenants = searchParams.get("list") === "true";
+        const ispId = searchParams.get("isp_id");
+        const ownerId = searchParams.get("owner_id");
+        const ownerEmail = searchParams.get("email");
+        const routerId = searchParams.get("router_id");
+        const supabase = getAdminClient();
+
+        if (listTenants) {
+            const { data: tenants, error } = await supabase
+                .from("isp_tenants")
+                .select("id, company_name, owner_email")
+                .order("created_at", { ascending: true });
+            if (error) {
+                return NextResponse.json({ error: error.message }, { status: 500 });
+            }
+            return NextResponse.json({ tenants: tenants || [] });
         }
+
+        const tenant = await resolveTenantRecord(supabase, {
+            ispId,
+            ownerId,
+            ownerEmail,
+            routerId,
+        });
 
         return NextResponse.json({ branding: mapTenantBranding(tenant) });
     } catch (err: any) {
@@ -69,6 +121,8 @@ export async function POST(request: Request) {
         const body = await request.json();
         const {
             isp_id,
+            owner_id,
+            owner_email,
             network_name,
             brand_logo_url,
             brand_color,
@@ -79,11 +133,13 @@ export async function POST(request: Request) {
             terms_text,
         } = body;
 
-        if (!isp_id) {
-            return NextResponse.json({ error: "isp_id is required" }, { status: 400 });
-        }
-
         const supabase = getAdminClient();
+
+        const existingTenant = await resolveTenantRecord(supabase, {
+            ispId: isp_id,
+            ownerId: owner_id,
+            ownerEmail: owner_email,
+        });
 
         const fullPayload: Record<string, any> = {};
         if (network_name !== undefined && network_name.trim()) fullPayload.company_name = network_name.trim();
@@ -98,41 +154,101 @@ export async function POST(request: Request) {
         if (require_terms !== undefined) fullPayload.require_terms = Boolean(require_terms);
         if (terms_text !== undefined) fullPayload.terms_text = terms_text;
 
-        let { data, error } = await supabase
-            .from("isp_tenants")
-            .update(fullPayload)
-            .eq("id", isp_id)
-            .select()
-            .maybeSingle();
+        const corePayload: Record<string, any> = {};
+        if (network_name !== undefined && network_name.trim()) corePayload.company_name = network_name.trim();
+        if (support_phone !== undefined) corePayload.phone = support_phone;
 
-        // Fallback if optional branding columns haven't been added to isp_tenants yet
-        if (error && (error.code === "PGRST204" || error.message?.includes("column"))) {
-            const corePayload: Record<string, any> = {};
-            if (network_name !== undefined && network_name.trim()) corePayload.company_name = network_name.trim();
-            if (support_phone !== undefined) corePayload.phone = support_phone;
-            const fb = await supabase
+        let data: any = null;
+        let error: any = null;
+
+        if (existingTenant) {
+            const res = await supabase
                 .from("isp_tenants")
-                .update(corePayload)
-                .eq("id", isp_id)
+                .update(fullPayload)
+                .eq("id", existingTenant.id)
                 .select()
                 .maybeSingle();
-            data = fb.data;
-            error = fb.error;
-            if (!error) {
-                return NextResponse.json({
-                    success: true,
-                    partial: true,
-                    message: "Saved network name & phone. Run add_isp_branding.sql in Supabase to persist logo, color & font.",
-                    branding: {
-                        ...mapTenantBranding(data),
-                        brand_logo_url,
-                        brand_color,
-                        brand_font,
-                        support_email,
-                        require_terms,
-                        terms_text,
-                    },
-                });
+            data = res.data;
+            error = res.error;
+
+            if (error && (error.code === "PGRST204" || error.message?.includes("column"))) {
+                const fb = await supabase
+                    .from("isp_tenants")
+                    .update(corePayload)
+                    .eq("id", existingTenant.id)
+                    .select()
+                    .maybeSingle();
+                data = fb.data;
+                error = fb.error;
+                if (!error && data) {
+                    return NextResponse.json({
+                        success: true,
+                        partial: true,
+                        message: "Saved network name & phone. Optional style columns need add_isp_branding.sql.",
+                        branding: {
+                            ...mapTenantBranding(data),
+                            brand_logo_url,
+                            brand_color,
+                            brand_font,
+                            support_email,
+                            require_terms,
+                            terms_text,
+                        },
+                    });
+                }
+            }
+        } else {
+            if (!owner_id && !owner_email && !isp_id) {
+                return NextResponse.json({ error: "No workspace identifier supplied." }, { status: 400 });
+            }
+
+            const insertPayload: Record<string, any> = {
+                company_name: network_name?.trim() || "MyNet ISP",
+                owner_id: owner_id || isp_id || undefined,
+                owner_email: owner_email || support_email || "admin@ispmynet.site",
+                phone: support_phone || "",
+                subscription_status: "active",
+                revenue_percentage: 3.0,
+                ...fullPayload,
+            };
+
+            const res = await supabase
+                .from("isp_tenants")
+                .insert(insertPayload)
+                .select()
+                .maybeSingle();
+            data = res.data;
+            error = res.error;
+
+            if (error && (error.code === "PGRST204" || error.message?.includes("column"))) {
+                const fb = await supabase
+                    .from("isp_tenants")
+                    .insert({
+                        company_name: insertPayload.company_name,
+                        owner_id: insertPayload.owner_id,
+                        owner_email: insertPayload.owner_email,
+                        phone: insertPayload.phone,
+                    })
+                    .select()
+                    .maybeSingle();
+                data = fb.data;
+                error = fb.error;
+                if (!error && data) {
+                    return NextResponse.json({
+                        success: true,
+                        partial: true,
+                        message: "Captive portal design saved immediately (free)!",
+                        branding: {
+                            ...mapTenantBranding(data),
+                            brand_logo_url,
+                            brand_color,
+                            brand_font,
+                            support_email,
+                            require_terms,
+                            terms_text,
+                        },
+                    });
+                }
             }
         }
 
@@ -142,7 +258,7 @@ export async function POST(request: Request) {
 
         return NextResponse.json({
             success: true,
-            message: "Brand settings saved and applied across your portal!",
+            message: "Captive portal design saved and applied immediately (100% free)!",
             branding: mapTenantBranding(data),
         });
     } catch (err: any) {

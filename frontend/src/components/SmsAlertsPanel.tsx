@@ -47,7 +47,12 @@ function getApiBase() {
     return process.env.NEXT_PUBLIC_BACKEND_URL || process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 }
 
-export default function SmsAlertsPanel() {
+interface SmsAlertsPanelProps {
+    section?: "all" | "communications" | "alerts";
+    onSwitchTab?: (tabId: string) => void;
+}
+
+export default function SmsAlertsPanel({ section = "all", onSwitchTab }: SmsAlertsPanelProps) {
     const supabase = createClient();
     const [ispId, setIspId] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
@@ -242,24 +247,58 @@ export default function SmsAlertsPanel() {
         );
     }
 
+    const showWalletSection = section === "all" || section === "communications";
+    const showAlertsSection = section === "all" || section === "alerts";
+
     return (
         <div className="space-y-8 animate-in slide-in-from-right-2 duration-300">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
                 <div>
                     <h3 className="text-lg font-black text-slate-800 flex items-center gap-2">
-                        <Bell className="text-blue-600" size={20} />
-                        MikroTik Offline SMS Alerts &amp; Prepaid Wallet
+                        {section === "communications" ? (
+                            <MessageSquare className="text-purple-600" size={20} />
+                        ) : (
+                            <Bell className="text-purple-600" size={20} />
+                        )}
+                        {section === "communications"
+                            ? "SMS Gateway & Prepaid Wallet"
+                            : section === "alerts"
+                            ? "Operator Router Offline & Recovery Alerts"
+                            : "MikroTik Offline SMS Alerts & Prepaid Wallet"}
                     </h3>
                     <p className="text-xs text-slate-500 mt-0.5">
-                        Get instant SMS alerts on your phone whenever any of your MikroTik routers go offline or come back online.
+                        {section === "communications"
+                            ? "Top up your SMS credit wallet via M-Pesa, check cost per SMS, and send a live test SMS."
+                            : "Get instant SMS alerts on your phone whenever any of your MikroTik routers go offline or come back online."}
                     </p>
                 </div>
-                <button
-                    onClick={loadConfig}
-                    className="self-start flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition"
-                >
-                    <RefreshCw size={14} /> Refresh
-                </button>
+                <div className="flex items-center gap-2 self-start">
+                    {section === "communications" && onSwitchTab && (
+                        <button
+                            type="button"
+                            onClick={() => onSwitchTab("notifications")}
+                            className="px-3 py-2 text-xs font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 rounded-xl transition cursor-pointer"
+                        >
+                            Configure Alert Numbers &rarr;
+                        </button>
+                    )}
+                    {section === "alerts" && onSwitchTab && (
+                        <button
+                            type="button"
+                            onClick={() => onSwitchTab("communications")}
+                            className="px-3 py-2 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl transition cursor-pointer"
+                        >
+                            Wallet Balance: KES {balance.toFixed(0)} &bull; Top Up &rarr;
+                        </button>
+                    )}
+                    <button
+                        type="button"
+                        onClick={loadConfig}
+                        className="flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition cursor-pointer"
+                    >
+                        <RefreshCw size={14} /> Refresh
+                    </button>
+                </div>
             </div>
 
             {feedback && (
@@ -276,7 +315,9 @@ export default function SmsAlertsPanel() {
             )}
 
             {/* Prepaid SMS Wallet Card */}
-            <div className="p-6 rounded-3xl bg-gradient-to-br from-slate-900 via-blue-950 to-indigo-950 text-white shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-6">
+            {showWalletSection && (
+                <>
+                <div className="p-6 rounded-3xl bg-gradient-to-br from-slate-900 via-slate-900 to-slate-800 text-white shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-6">
                 <div className="space-y-2">
                     <div className="flex items-center gap-2 text-blue-300 text-xs font-black uppercase tracking-widest">
                         <Wallet size={15} />
@@ -387,7 +428,31 @@ export default function SmsAlertsPanel() {
                 </form>
             )}
 
+            {section === "communications" && (
+                <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div>
+                        <p className="font-black text-slate-800 text-sm">Send Quick Test SMS</p>
+                        <p className="text-xs text-slate-500">
+                            Verifies SMS gateway delivery to <span className="font-bold text-slate-700">{phones.split(",")[0]?.trim() || "your alert phone"}</span> (KES {costPerMsg.toFixed(2)}).
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={handleSendTest}
+                        disabled={testing}
+                        className="px-5 py-2.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl font-bold text-xs flex items-center gap-2 disabled:opacity-50 shrink-0 cursor-pointer"
+                    >
+                        {testing ? <Loader2 size={14} className="animate-spin" /> : <MessageSquare size={14} />}
+                        Send Test SMS (KES {costPerMsg.toFixed(2)})
+                    </button>
+                </div>
+            )}
+                </>
+            )}
+
             {/* Alert Configuration */}
+            {showAlertsSection && (
+            <>
             <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200/70 space-y-5">
                 <div className="flex items-center justify-between">
                     <div>
@@ -503,10 +568,13 @@ export default function SmsAlertsPanel() {
                     </div>
                 </div>
             )}
+            </>
+            )}
 
             {/* Recent SMS Logs & Top-Ups */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <div className="border border-slate-200 rounded-2xl overflow-hidden">
+                {showAlertsSection && (
+                <div className={`border border-slate-200 rounded-2xl overflow-hidden ${section === "alerts" ? "lg:col-span-2" : ""}`}>
                     <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 font-black text-xs uppercase tracking-wider text-slate-600 flex items-center gap-2">
                         <MessageSquare size={14} /> Recent Router Alert SMS Logs
                     </div>
@@ -582,8 +650,10 @@ export default function SmsAlertsPanel() {
                         )}
                     </div>
                 </div>
+                )}
 
-                <div className="border border-slate-200 rounded-2xl overflow-hidden">
+                {showWalletSection && (
+                <div className={`border border-slate-200 rounded-2xl overflow-hidden ${section === "communications" ? "lg:col-span-2" : ""}`}>
                     <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 font-black text-xs uppercase tracking-wider text-slate-600 flex items-center gap-2">
                         <Wallet size={14} /> M-Pesa SMS Top-Up History
                     </div>
@@ -617,6 +687,7 @@ export default function SmsAlertsPanel() {
                         )}
                     </div>
                 </div>
+                )}
             </div>
         </div>
     );

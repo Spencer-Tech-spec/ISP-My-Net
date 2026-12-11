@@ -25,6 +25,7 @@ import { createClient } from "@/lib/supabase";
 function HotspotPortalContent() {
     const searchParams = useSearchParams();
     const routerId = searchParams.get("router");
+    const ispIdParam = searchParams.get("isp_id");
     const routerName = searchParams.get("hs-name") || searchParams.get("identity") || null;
     const mikrotikLoginUrl = searchParams.get("link-login") || "http://10.5.50.1/login";
 
@@ -95,6 +96,7 @@ function HotspotPortalContent() {
                     const params = new URLSearchParams();
                     if (routerId) params.set("router_id", routerId);
                     else if (routerName) params.set("router_name", routerName);
+                    if (ispIdParam) params.set("isp_id", ispIdParam);
                     params.set("active_only", "true");
 
                     const res = await fetch(`/api/packages?${params.toString()}`);
@@ -165,7 +167,7 @@ function HotspotPortalContent() {
         };
 
         fetchPortalData();
-    }, [routerId, routerName]);
+    }, [routerId, ispIdParam, routerName]);
 
     const handleBuyPackage = async (e: React.FormEvent) => {
         e.preventDefault();

@@ -3,7 +3,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import {
-    ArrowLeft,
     Check,
     ExternalLink,
     Image as ImageIcon,
@@ -12,6 +11,7 @@ import {
     Phone,
     Save,
     ShieldCheck,
+    Sparkles,
     Trash2,
     Upload,
     Wifi,
@@ -40,6 +40,9 @@ export default function BrandingPage() {
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [ispId, setIspId] = useState<string | null>(null);
+    const [authUser, setAuthUser] = useState<{ id: string; email?: string } | null>(null);
+    const [isSuperAdminUser, setIsSuperAdminUser] = useState(false);
+    const [tenantOptions, setTenantOptions] = useState<{ id: string; company_name: string; owner_email?: string }[]>([]);
     const [toast, setToast] = useState<{ type: "success" | "warn" | "error"; text: string } | null>(null);
     const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -56,37 +59,51 @@ export default function BrandingPage() {
 
     const supabase = createClient();
 
+    const loadBrandingForTarget = async (targetId: string | null, userObj?: { id: string; email?: string } | null) => {
+        const params = new URLSearchParams();
+        if (targetId) params.set("isp_id", targetId);
+        if (userObj?.id) params.set("owner_id", userObj.id);
+        if (userObj?.email) params.set("email", userObj.email);
+        if (!params.toString()) return;
+
+        const res = await fetch(`/api/branding?${params.toString()}`);
+        if (res.ok) {
+            const json = await res.json();
+            if (json.branding) {
+                if (json.branding.isp_id) setIspId(json.branding.isp_id);
+                setBrand((prev) => ({
+                    ...prev,
+                    ...json.branding,
+                }));
+            }
+        }
+    };
+
     useEffect(() => {
         const loadBranding = async () => {
             setLoading(true);
             try {
                 const { isSuperAdmin, ispId: resolvedId, user } = await getClientTenantContext(supabase);
+                setIsSuperAdminUser(isSuperAdmin);
+                if (user) setAuthUser({ id: user.id, email: user.email });
+
                 const storedIspId = typeof window !== "undefined" ? localStorage.getItem("impersonate_isp_id") : null;
                 let targetId = storedIspId || resolvedId;
 
-                if (!targetId && isSuperAdmin && user) {
-                    const { data: ownTenant } = await supabase
-                        .from("isp_tenants")
-                        .select("id")
-                        .eq("owner_id", user.id)
-                        .limit(1)
-                        .maybeSingle();
-                    if (ownTenant?.id) targetId = ownTenant.id;
-                }
-
-                if (targetId) {
-                    setIspId(targetId);
-                    const res = await fetch(`/api/branding?isp_id=${encodeURIComponent(targetId)}`);
-                    if (res.ok) {
-                        const json = await res.json();
-                        if (json.branding) {
-                            setBrand((prev) => ({
-                                ...prev,
-                                ...json.branding,
-                            }));
+                if (isSuperAdmin) {
+                    const listRes = await fetch("/api/branding?list=true");
+                    if (listRes.ok) {
+                        const listJson = await listRes.json();
+                        const list = listJson.tenants || [];
+                        setTenantOptions(list);
+                        if (!targetId && list.length > 0) {
+                            targetId = list[0].id;
                         }
                     }
                 }
+
+                if (targetId) setIspId(targetId);
+                await loadBrandingForTarget(targetId, user);
             } catch (e) {
                 console.error("Failed to load branding:", e);
             } finally {
@@ -119,37 +136,50 @@ export default function BrandingPage() {
         reader.readAsDataURL(file);
     };
 
-    const handleSave = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!ispId) {
-            setToast({ type: "error", text: "ISP account not found." });
-            return;
-        }
+    const handleSave = async (e?: React.FormEvent) => {
+        if (e) e.preventDefault();
         setSaving(true);
         setToast(null);
         try {
             const res = await fetch("/api/branding", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ isp_id: ispId, ...brand }),
+                body: JSON.stringify({
+                    isp_id: ispId || undefined,
+                    owner_id: authUser?.id || undefined,
+                    owner_email: authUser?.email || undefined,
+                    ...brand,
+                }),
             });
             const data = await res.json();
             if (!res.ok) throw new Error(data.error || "Failed to save brand settings");
 
-            if (typeof window !== "undefined") {
-                localStorage.setItem(`isp_brand_${ispId}`, JSON.stringify(brand));
-                window.dispatchEvent(new Event("isp-branding-updated"));
+            const savedIspId = data.branding?.isp_id || ispId;
+            if (savedIspId) {
+                setIspId(savedIspId);
+                if (typeof window !== "undefined") {
+                    localStorage.setItem(`isp_brand_${savedIspId}`, JSON.stringify(brand));
+                    window.dispatchEvent(new Event("isp-branding-updated"));
+                }
             }
 
             setToast({
                 type: data.partial ? "warn" : "success",
-                text: data.message || "Brand settings saved!",
+                text: data.message || "Captive portal design saved immediately (100% free)!",
             });
         } catch (err: any) {
             setToast({ type: "error", text: err.message || "Could not save branding." });
         } finally {
             setSaving(false);
         }
+    };
+
+    const handleTenantSwitch = async (newId: string) => {
+        setIspId(newId);
+        if (typeof window !== "undefined") {
+            localStorage.setItem("impersonate_isp_id", newId);
+        }
+        await loadBrandingForTarget(newId, authUser);
     };
 
     if (loading) {
@@ -185,6 +215,13 @@ export default function BrandingPage() {
 
                 <div className="flex flex-wrap items-center gap-2">
                     <Link
+                        href={ispId ? `/hotspot?isp_id=${encodeURIComponent(ispId)}` : "/hotspot"}
+                        target="_blank"
+                        className="px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 flex items-center gap-1.5"
+                    >
+                        <ExternalLink size={14} /> Preview Live Portal
+                    </Link>
+                    <Link
                         href="/admin/network"
                         className="px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 flex items-center gap-1.5"
                     >
@@ -192,15 +229,44 @@ export default function BrandingPage() {
                     </Link>
                     <button
                         type="button"
-                        onClick={handleSave}
+                        onClick={() => handleSave()}
                         disabled={saving}
                         className="px-5 py-2.5 rounded-xl text-white text-xs font-black tracking-wide shadow-md transition flex items-center gap-2 disabled:opacity-60 cursor-pointer"
                         style={{ backgroundColor: brand.brand_color || "#7C3AED" }}
                     >
                         {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-                        {saving ? "Saving..." : "Save Branding"}
+                        {saving ? "Saving..." : "Save Branding Free"}
                     </button>
                 </div>
+            </div>
+
+            <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                        <Sparkles size={15} />
+                    </div>
+                    <div>
+                        <p className="text-xs font-black text-emerald-900">
+                            Captive Portal Designer — 100% Free &amp; Included (KES 0)
+                        </p>
+                        <p className="text-[11px] text-emerald-700">
+                            Design your portal freely and save immediately with zero charges. Only your end customers pay for internet packages.
+                        </p>
+                    </div>
+                </div>
+                {isSuperAdminUser && tenantOptions.length > 0 && (
+                    <select
+                        value={ispId || ""}
+                        onChange={(e) => handleTenantSwitch(e.target.value)}
+                        className="px-3 py-1.5 rounded-xl border border-emerald-300 bg-white text-xs font-bold text-slate-800"
+                    >
+                        {tenantOptions.map((t) => (
+                            <option key={t.id} value={t.id}>
+                                ISP: {t.company_name || t.owner_email || t.id}
+                            </option>
+                        ))}
+                    </select>
+                )}
             </div>
 
             {toast && (
@@ -402,14 +468,34 @@ export default function BrandingPage() {
                             </div>
                         )}
                     </div>
+
+                    <div className="flex items-center justify-between gap-3 pt-1">
+                        <span className="text-xs font-semibold text-emerald-700">
+                            Saves directly to your live hotspot captive portal at zero fee.
+                        </span>
+                        <button
+                            type="submit"
+                            disabled={saving}
+                            className="px-6 py-3 rounded-xl text-white text-xs font-black tracking-wide shadow-md transition flex items-center gap-2 disabled:opacity-60 cursor-pointer"
+                            style={{ backgroundColor: brand.brand_color || "#7C3AED" }}
+                        >
+                            {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+                            {saving ? "Saving Portal..." : "Save Captive Portal Now"}
+                        </button>
+                    </div>
                 </form>
 
                 {/* Right Col: Live Captive Portal Preview */}
                 <div className="space-y-4">
-                    <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs sticky top-24">
-                        <p className="text-[11px] font-black uppercase tracking-wider text-slate-400 mb-3 flex items-center gap-1.5">
-                            <ImageIcon size={13} /> Live Captive Portal Preview
-                        </p>
+                    <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs sticky top-24 space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                            <p className="text-[11px] font-black uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                                <ImageIcon size={13} /> Captive Portal Preview
+                            </p>
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-black uppercase">
+                                Customer View
+                            </span>
+                        </div>
                         <div
                             className="rounded-2xl bg-[#0B1020] text-white p-4 space-y-4 border border-slate-800"
                             style={{ fontFamily: brand.brand_font }}
@@ -434,7 +520,7 @@ export default function BrandingPage() {
                                     <p className="font-black text-sm truncate">
                                         {brand.network_name || "Your ISP Name"}
                                     </p>
-                                    <p className="text-[10px] text-emerald-400 font-semibold">● Connected to Hotspot</p>
+                                    <p className="text-[10px] text-emerald-400 font-semibold">● WiFi Hotspot Connected</p>
                                 </div>
                             </div>
 
@@ -443,14 +529,17 @@ export default function BrandingPage() {
                                 className="p-3 rounded-xl border-2 bg-white/5"
                                 style={{ borderColor: brand.brand_color }}
                             >
-                                <span
-                                    className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full text-white"
-                                    style={{ backgroundColor: brand.brand_color }}
-                                >
-                                    24 HOURS
-                                </span>
+                                <div className="flex items-center justify-between gap-2">
+                                    <span
+                                        className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full text-white"
+                                        style={{ backgroundColor: brand.brand_color }}
+                                    >
+                                        SAMPLE PACKAGE
+                                    </span>
+                                    <span className="text-[9px] text-slate-400">Preview only</span>
+                                </div>
                                 <p className="font-bold text-xs mt-1.5">Unlimited 1 Day</p>
-                                <p className="font-black text-base mt-0.5">KES 30</p>
+                                <p className="font-black text-base mt-0.5">Your Package Price</p>
                             </div>
 
                             {brand.require_terms && (
@@ -460,13 +549,12 @@ export default function BrandingPage() {
                                 </label>
                             )}
 
-                            <button
-                                type="button"
-                                className="w-full py-2.5 rounded-xl text-xs font-black text-white"
+                            <div
+                                className="w-full py-2.5 rounded-xl text-xs font-black text-white text-center opacity-95 select-none"
                                 style={{ backgroundColor: brand.brand_color }}
                             >
-                                Pay with M-Pesa
-                            </button>
+                                Subscriber Pay Button Preview
+                            </div>
 
                             {(brand.support_phone || brand.support_email) && (
                                 <div className="pt-2 border-t border-white/10 text-[10px] text-slate-400 flex items-center justify-between">
@@ -477,6 +565,17 @@ export default function BrandingPage() {
                                 </div>
                             )}
                         </div>
+
+                        <button
+                            type="button"
+                            onClick={() => handleSave()}
+                            disabled={saving}
+                            className="w-full py-2.5 rounded-xl text-white text-xs font-black tracking-wide shadow-sm transition flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+                            style={{ backgroundColor: brand.brand_color || "#7C3AED" }}
+                        >
+                            {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+                            {saving ? "Saving..." : "Save Portal Design (Free)"}
+                        </button>
                     </div>
                 </div>
             </div>

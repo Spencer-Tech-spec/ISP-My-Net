@@ -2529,6 +2529,8 @@ export default function NetworkPage() {
 
 # 3. Allow Walled Garden Access for Cloud Portal, Backend, Supabase & PayHero
 /ip hotspot walled-garden
+add dst-host="ispmynet.site" action=allow comment="Allow MyNet Domain"
+add dst-host="*.ispmynet.site" action=allow comment="Allow MyNet Subdomains"
 add dst-host="*.vercel.app" action=allow comment="Allow Vercel Portal"
 add dst-host="*.onrender.com" action=allow comment="Allow Render Backend"
 add dst-host="*.supabase.co" action=allow comment="Allow Supabase Cloud"

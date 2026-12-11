@@ -20,11 +20,13 @@ export async function GET(request: Request) {
     try {
         const { searchParams } = new URL(request.url);
         let routerId = searchParams.get("router_id");
+        const ispIdParam = searchParams.get("isp_id");
         const routerName = searchParams.get("router_name");
         const activeOnly = searchParams.get("active_only") === "true";
 
         const supabaseAdmin = getAdminClient();
         let routerInfo: any = null;
+        let effectiveIspId: string | null = ispIdParam;
 
         // Look up by router_id first
         if (routerId) {
@@ -34,6 +36,7 @@ export async function GET(request: Request) {
                 .eq("id", routerId)
                 .maybeSingle();
             routerInfo = rData || null;
+            if (routerInfo?.isp_id) effectiveIspId = String(routerInfo.isp_id);
         }
 
         // If no router found by ID but router_name provided, look up by name or hotspot_name
@@ -47,6 +50,7 @@ export async function GET(request: Request) {
             if (rData) {
                 routerInfo = rData;
                 routerId = String(rData.id);
+                if (rData.isp_id) effectiveIspId = String(rData.isp_id);
             }
         }
 
@@ -59,9 +63,9 @@ export async function GET(request: Request) {
         let data: any[] | null = null;
         let error: any = null;
 
-        if (routerId && routerInfo?.isp_id) {
+        if (routerId && effectiveIspId) {
             const res = await buildBaseQuery()
-                .eq("isp_id", routerInfo.isp_id)
+                .eq("isp_id", effectiveIspId)
                 .or(`router_id.eq.${routerId},router_id.is.null`)
                 .order("price", { ascending: true });
             data = res.data;
@@ -75,6 +79,12 @@ export async function GET(request: Request) {
                 data = fb.data;
                 error = fb.error;
             }
+        } else if (effectiveIspId) {
+            const res = await buildBaseQuery()
+                .eq("isp_id", effectiveIspId)
+                .order("price", { ascending: true });
+            data = res.data;
+            error = res.error;
         } else if (routerId) {
             const res = await buildBaseQuery()
                 .eq("router_id", routerId)
@@ -92,15 +102,15 @@ export async function GET(request: Request) {
         }
 
         let branding: any = null;
-        if (routerInfo?.isp_id) {
+        if (effectiveIspId) {
             const { data: tData } = await supabaseAdmin
                 .from("isp_tenants")
                 .select("*")
-                .eq("id", routerInfo.isp_id)
+                .eq("id", effectiveIspId)
                 .maybeSingle();
             if (tData) {
                 branding = {
-                    network_name: tData.company_name || routerInfo.hotspot_name || routerInfo.name || "MyNet WiFi",
+                    network_name: tData.company_name || routerInfo?.hotspot_name || routerInfo?.name || "MyNet WiFi",
                     brand_logo_url: tData.brand_logo_url || "",
                     brand_color: tData.brand_color || "#7C3AED",
                     brand_font: tData.brand_font || "Plus Jakarta Sans",
