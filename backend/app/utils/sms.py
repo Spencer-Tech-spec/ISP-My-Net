@@ -1,9 +1,9 @@
 """
 SMS Delivery Utility
-Supports Infobip, Africa's Talking, TalkSasa, and Twilio SMS.
+Primary provider: Texin BulkSms (https://sms.texin.co.ke/api/)
 Configured via environment variables:
-  - SMS_PROVIDER: 'infobip' | 'africastalking' | 'talksasa' | 'twilio'
-  - INFOBIP_API_KEY, INFOBIP_BASE_URL, INFOBIP_SENDER_ID (optional, e.g. 'ServiceSMS')
+  - SMS_PROVIDER: 'texin' (default) | 'africastalking' | 'talksasa' | 'twilio'
+  - TEXIN_API_KEY, TEXIN_BASE_URL (optional), TEXIN_SENDER_ID (optional, default 'Texin')
   - AFRICASTALKING_USERNAME, AFRICASTALKING_API_KEY, AFRICASTALKING_SENDER_ID (optional)
   - TALKSASA_API_KEY, TALKSASA_SENDER_ID
   - TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_SMS_NUMBER
@@ -11,6 +11,8 @@ Configured via environment variables:
 import os
 import requests
 from typing import Dict, Any
+
+DEFAULT_TEXIN_BASE_URL = "https://sms.texin.co.ke/api"
 
 
 def format_sms_phone(phone: str) -> str:
@@ -27,20 +29,35 @@ def format_sms_phone(phone: str) -> str:
     return f"+{cleaned}" if not phone.startswith("+") else phone.strip()
 
 
+def _to_plain_gsm(text: str) -> str:
+    """Normalizes common smart punctuation to plain ASCII/GSM-7 characters."""
+    replacements = {
+        "\u2018": "'",
+        "\u2019": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+        "\u2013": "-",
+        "\u2014": "-",
+        "\u2026": "...",
+    }
+    for src, dst in replacements.items():
+        text = text.replace(src, dst)
+    return text.encode("ascii", "ignore").decode("ascii").strip()
+
+
 def send_sms(phone: str, message: str) -> Dict[str, Any]:
     """
-    Sends an SMS via the configured provider.
+    Sends an SMS via the configured provider (defaults to Texin BulkSms).
     Returns: {"success": bool, "provider": str, "detail": str}
     """
     formatted = format_sms_phone(phone)
     if not formatted:
         return {"success": False, "provider": "none", "detail": "Invalid phone number"}
 
-    default_provider = "infobip" if os.getenv("INFOBIP_API_KEY") else "africastalking"
-    provider = os.getenv("SMS_PROVIDER", default_provider).lower().strip()
+    provider = os.getenv("SMS_PROVIDER", "texin").lower().strip()
 
-    if provider == "infobip":
-        return _send_via_infobip(formatted, message)
+    if provider == "texin":
+        return _send_via_texin(formatted, message)
     if provider == "africastalking":
         return _send_via_africastalking(formatted, message)
     if provider == "talksasa":
@@ -51,62 +68,60 @@ def send_sms(phone: str, message: str) -> Dict[str, Any]:
     return {"success": False, "provider": provider, "detail": f"Unsupported SMS_PROVIDER: {provider}"}
 
 
-def _send_via_infobip(to_phone: str, message: str) -> Dict[str, Any]:
-    api_key = os.getenv("INFOBIP_API_KEY", "").strip()
-    base_url = os.getenv("INFOBIP_BASE_URL", "d8g2qr.api.infobip.com").strip()
-    sender_id = os.getenv("INFOBIP_SENDER_ID", "ServiceSMS").strip()
+def _send_via_texin(to_phone: str, message: str) -> Dict[str, Any]:
+    api_key = os.getenv("TEXIN_API_KEY", "").strip()
+    base_url = os.getenv("TEXIN_BASE_URL", DEFAULT_TEXIN_BASE_URL).strip().rstrip("/")
+    sender_id = os.getenv("TEXIN_SENDER_ID", "Texin").strip() or "Texin"
 
     if not api_key:
         return {
             "success": False,
-            "provider": "infobip",
-            "detail": "INFOBIP_API_KEY not configured on server.",
+            "provider": "texin",
+            "detail": "TEXIN_API_KEY not configured on server.",
         }
 
-    if not base_url.startswith("http"):
-        base_url = f"https://{base_url}"
+    clean_message = _to_plain_gsm(message)
+    if not clean_message:
+        return {
+            "success": False,
+            "provider": "texin",
+            "detail": "Message cannot be empty.",
+        }
 
-    url = f"{base_url.rstrip('/')}/sms/2/text/advanced"
+    url = f"{base_url}/send_sms"
+    payload = {
+        "api_key": api_key,
+        "recipient": to_phone.replace("+", ""),
+        "message": clean_message,
+        "sender_id": sender_id,
+    }
     headers = {
-        "Authorization": f"App {api_key}",
         "Content-Type": "application/json",
         "Accept": "application/json",
-    }
-    payload = {
-        "messages": [
-            {
-                "destinations": [{"to": to_phone.replace("+", "")}],
-                "from": sender_id,
-                "text": message,
-            }
-        ]
     }
 
     try:
         resp = requests.post(url, json=payload, headers=headers, timeout=15)
         data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {"raw": resp.text}
-        if not resp.ok:
-            return {"success": False, "provider": "infobip", "detail": f"HTTP {resp.status_code}: {data}"}
-
-        messages = data.get("messages", [])
-        if messages:
-            first = messages[0]
-            status_obj = first.get("status", {})
-            group_name = str(status_obj.get("groupName", "")).upper()
-            if group_name in ("PENDING", "DELIVERED", "ACCEPTED"):
-                return {
-                    "success": True,
-                    "provider": "infobip",
-                    "detail": f"{status_obj.get('name', 'SENT')} (id={first.get('messageId', '')})",
-                }
+        if resp.ok and data.get("success") is True:
+            msg_id = data.get("message_id", "")
+            units = data.get("units_used", 1)
+            bal = data.get("new_balance")
+            bal_part = f", bal={bal}" if bal is not None else ""
             return {
-                "success": False,
-                "provider": "infobip",
-                "detail": f"{status_obj.get('name', 'REJECTED')}: {status_obj.get('description', data)}",
+                "success": True,
+                "provider": "texin",
+                "detail": f"{data.get('message', 'Sent')} (id={msg_id}, units={units}{bal_part})",
             }
-        return {"success": False, "provider": "infobip", "detail": f"Unexpected response: {data}"}
+
+        err_msg = data.get("error") or data.get("message") or data.get("raw") or f"HTTP {resp.status_code}"
+        return {
+            "success": False,
+            "provider": "texin",
+            "detail": str(err_msg),
+        }
     except Exception as e:
-        return {"success": False, "provider": "infobip", "detail": str(e)}
+        return {"success": False, "provider": "texin", "detail": str(e)}
 
 
 def _send_via_africastalking(to_phone: str, message: str) -> Dict[str, Any]:
@@ -152,7 +167,6 @@ def _send_via_africastalking(to_phone: str, message: str) -> Dict[str, Any]:
         if recipients:
             first = recipients[0]
             status_code = first.get("statusCode")
-            # Africa's Talking statusCode 100/101/102 = Processed/Sent/Queued
             if status_code in (100, 101, 102) or str(first.get("status", "")).lower() == "success":
                 return {
                     "success": True,
