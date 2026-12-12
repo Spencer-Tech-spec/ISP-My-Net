@@ -27,7 +27,7 @@ from app.routers.payhero import (
 
 router = APIRouter(prefix="/sms-alerts", tags=["SMS Alerts & Wallet"])
 
-DEFAULT_SMS_COST_KES = float(os.getenv("DEFAULT_SMS_COST_KES", "2.0"))
+DEFAULT_SMS_COST_KES = float(os.getenv("DEFAULT_SMS_COST_KES", "1.0"))
 
 
 # ─── Models ────────────────────────────────────────────────────────────────────
@@ -123,10 +123,17 @@ def _get_payhero_auth_header() -> Optional[str]:
     return None
 
 
+def _get_sms_cost(tenant: dict) -> float:
+    val = tenant.get("sms_cost_per_msg")
+    if val is None or float(val) <= 0:
+        return DEFAULT_SMS_COST_KES
+    return float(val)
+
+
 def _dispatch_router_sms(tenant: dict, router_row: dict, message: str) -> int:
     """Sends alert SMS to all configured phones for a tenant if balance suffices. Always logs failed/low-balance attempts."""
     balance = float(tenant.get("sms_balance_kes") or 0.0)
-    cost = float(tenant.get("sms_cost_per_msg") or DEFAULT_SMS_COST_KES)
+    cost = _get_sms_cost(tenant)
     phones = _parse_phones(tenant.get("sms_alert_phones") or "", tenant.get("phone"))
 
     if not phones:
@@ -349,7 +356,7 @@ async def get_sms_alert_config(isp_id: str):
         offline_data = []
 
     balance = float(tenant.get("sms_balance_kes") or 0.0)
-    cost = float(tenant.get("sms_cost_per_msg") or DEFAULT_SMS_COST_KES)
+    cost = _get_sms_cost(tenant)
 
     return {
         "isp_id": real_isp_id,
@@ -532,7 +539,7 @@ async def send_test_sms_alert(req: SmsTestRequest):
         raise HTTPException(status_code=400, detail="Please enter a phone number first.")
 
     balance = float(tenant.get("sms_balance_kes") or 0.0)
-    cost = float(tenant.get("sms_cost_per_msg") or DEFAULT_SMS_COST_KES)
+    cost = _get_sms_cost(tenant)
     if balance < cost:
         raise HTTPException(
             status_code=402,

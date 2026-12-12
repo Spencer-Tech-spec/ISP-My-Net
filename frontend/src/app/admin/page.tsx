@@ -129,7 +129,7 @@ export default function AdminDashboard() {
                     .eq("id", ispId)
                     .maybeSingle();
                 if (tenantRow) {
-                    const cost = Number(tenantRow.sms_cost_per_msg) || 2;
+                    const cost = Number(tenantRow.sms_cost_per_msg) || 1;
                     smsCreditsCount = Math.floor((Number(tenantRow.sms_balance_kes) || 0) / cost);
                 }
             }

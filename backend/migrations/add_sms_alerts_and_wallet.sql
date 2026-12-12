@@ -5,7 +5,8 @@
 
 -- 1. Add SMS wallet & alert settings columns to isp_tenants
 ALTER TABLE isp_tenants ADD COLUMN IF NOT EXISTS sms_balance_kes NUMERIC(10, 2) DEFAULT 0.00;
-ALTER TABLE isp_tenants ADD COLUMN IF NOT EXISTS sms_cost_per_msg NUMERIC(10, 2) DEFAULT 2.00;
+ALTER TABLE isp_tenants ADD COLUMN IF NOT EXISTS sms_cost_per_msg NUMERIC(10, 2) DEFAULT 1.00;
+ALTER TABLE isp_tenants ALTER COLUMN sms_cost_per_msg SET DEFAULT 1.00;
 ALTER TABLE isp_tenants ADD COLUMN IF NOT EXISTS sms_alert_enabled BOOLEAN DEFAULT FALSE;
 ALTER TABLE isp_tenants ADD COLUMN IF NOT EXISTS sms_alert_phones TEXT DEFAULT '';
 ALTER TABLE isp_tenants ADD COLUMN IF NOT EXISTS sms_cooldown_minutes INTEGER DEFAULT 15;

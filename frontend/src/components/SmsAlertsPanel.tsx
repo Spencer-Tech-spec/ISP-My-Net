@@ -60,7 +60,7 @@ export default function SmsAlertsPanel({ section = "all", onSwitchTab }: SmsAler
     const [testing, setTesting] = useState(false);
 
     const [balance, setBalance] = useState(0);
-    const [costPerMsg, setCostPerMsg] = useState(2);
+    const [costPerMsg, setCostPerMsg] = useState(1);
     const [smsRemaining, setSmsRemaining] = useState(0);
     const [enabled, setEnabled] = useState(false);
     const [phones, setPhones] = useState("");
@@ -97,7 +97,7 @@ export default function SmsAlertsPanel({ section = "all", onSwitchTab }: SmsAler
             const data = await res.json();
             setIspId(data.isp_id);
             setBalance(Number(data.sms_balance_kes || 0));
-            setCostPerMsg(Number(data.sms_cost_per_msg || 2));
+            setCostPerMsg(Number(data.sms_cost_per_msg || 1));
             setSmsRemaining(Number(data.estimated_sms_remaining || 0));
             setEnabled(Boolean(data.sms_alert_enabled));
             setPhones(data.sms_alert_phones || "");

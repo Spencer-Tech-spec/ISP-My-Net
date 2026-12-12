@@ -212,6 +212,7 @@ async def register_isp(req: RegisterISPRequest):
             "plan_id": req.plan_id,
             "subscription_status": "active",
             "temp_password": req.owner_password,
+            "sms_cost_per_msg": float(os.getenv("DEFAULT_SMS_COST_KES", "1.0")),
         }).execute()
 
         if not tenant_response.data:

@@ -209,6 +209,7 @@ export async function POST(request: Request) {
                 phone: support_phone || "",
                 subscription_status: "active",
                 revenue_percentage: 3.0,
+                sms_cost_per_msg: 1.0,
                 ...fullPayload,
             };
 
