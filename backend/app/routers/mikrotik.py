@@ -279,6 +279,49 @@ async def generate_router_script(router_id: int):
 # Portal: {portal_url}
 # ============================================================
 
+# 0. Bootstrap Bridge, IP, DHCP, NAT & Hotspot Server if none exists yet
+:if ([:len [/ip hotspot find]] = 0) do={{
+    :local wanIf "ether1"
+    :do {{
+        :local dc [/ip dhcp-client find disabled=no]
+        :if ([:len $dc] > 0) do={{ :set wanIf [/ip dhcp-client get [:pick $dc 0] interface] }}
+    }} on-error={{}}
+    :if ([:len [/interface bridge find name="bridge-hotspot"]] = 0) do={{
+        /interface bridge add name="bridge-hotspot" comment="MyNet Hotspot Bridge"
+    }}
+    :foreach p in=[/interface find] do={{
+        :local pn [/interface get $p name]
+        :local pt [/interface get $p type]
+        :if ((($pt = "wlan") || ($pt = "ether") || ($pt = "wifi")) && ($pn != $wanIf)) do={{
+            :if (([:len [/interface bridge port find interface=$pn]] = 0) && ([:len [/ip address find interface=$pn]] = 0)) do={{
+                :do {{ /interface bridge port add bridge="bridge-hotspot" interface=$pn }} on-error={{}}
+            }}
+        }}
+    }}
+    :if ([:len [/ip address find interface="bridge-hotspot"]] = 0) do={{
+        /ip address add address=10.5.50.1/24 interface="bridge-hotspot" comment="MyNet Hotspot Gateway"
+    }}
+    :if ([:len [/ip pool find name="hs-pool-1"]] = 0) do={{
+        /ip pool add name="hs-pool-1" ranges=10.5.50.2-10.5.50.254
+    }}
+    :if ([:len [/ip dhcp-server network find address="10.5.50.0/24"]] = 0) do={{
+        /ip dhcp-server network add address=10.5.50.0/24 gateway=10.5.50.1 dns-server=10.5.50.1
+    }}
+    :if ([:len [/ip dhcp-server find interface="bridge-hotspot"]] = 0) do={{
+        /ip dhcp-server add name="hs-dhcp" interface="bridge-hotspot" address-pool="hs-pool-1" lease-time=1h disabled=no
+    }}
+    :if ([:len [/ip firewall nat find src-address="10.5.50.0/24"]] = 0) do={{
+        /ip firewall nat add chain=srcnat src-address=10.5.50.0/24 action=masquerade comment="MyNet Hotspot NAT"
+    }}
+    :local hsDir "mynet-hotspot"
+    :if ([:len [/file find name~"^flash/"]] > 0) do={{ :set hsDir "flash/mynet-hotspot" }}
+    :if ([:len [/ip hotspot profile find name="hsprof1"]] = 0) do={{
+        /ip hotspot profile add name="hsprof1" hotspot-address=10.5.50.1 dns-name="" html-directory=$hsDir login-by=http-chap,http-pap,cookie use-radius=no
+    }}
+    /ip hotspot add name="hotspot1" interface="bridge-hotspot" address-pool="hs-pool-1" profile="hsprof1" disabled=no
+    :delay 2s
+}}
+
 # 1. Keep wlan1 attached if Hotspot runs on a Bridge & update SSID safely
 :do {{
     :local hsIds [/ip hotspot find disabled=no]
@@ -287,7 +330,9 @@ async def generate_router_script(router_id: int):
         :local isBr ([:len [/interface bridge find name=$hsIface]] > 0)
         :local hasWlan ([:len [/interface wireless find default-name=wlan1]] > 0)
         :local inBr ([:len [/interface bridge port find interface="wlan1"]] > 0)
-        :if ($isBr && $hasWlan && !$inBr) do={{ /interface bridge port add bridge=$hsIface interface=wlan1 }}
+        :if ($isBr && $hasWlan && ($inBr = false)) do={{
+            /interface bridge port add bridge=$hsIface interface=wlan1
+        }}
     }}
 }} on-error={{}}
 :do {{
@@ -297,7 +342,7 @@ async def generate_router_script(router_id: int):
 }} on-error={{}}
 
 # 2. Enable DNS & ensure Hotspot DHCP network resolves through the router
-:do {{ /ip dns set allow-remote-requests=yes }} on-error={{}}
+:do {{ /ip dns set allow-remote-requests=yes servers=8.8.8.8,1.1.1.1 }} on-error={{}}
 :do {{ /ip dhcp-server network set [find address="10.5.50.0/24"] dns-server=10.5.50.1 }} on-error={{}}
 
 # 3. Configure Hotspot Server Profile & Update Captive Portal login.html
@@ -320,6 +365,7 @@ async def generate_router_script(router_id: int):
         :if ([:len $profs] > 0) do={{ :set hdir [/ip hotspot profile get [:pick $profs 0] html-directory] }}
     }} on-error={{}}
     :if ([:len $hdir] = 0) do={{ :set hdir "hotspot" }}
+    :do {{ /file add name="$hdir" type=directory }} on-error={{}}
     :do {{ /file add name="$hdir/login.html" contents=$loginHtml; :set updated 1 }} on-error={{}}
 }}
 :put "Hotspot login.html updated count: $updated"
@@ -346,12 +392,11 @@ async def generate_router_script(router_id: int):
 :do {{ add dst-host="asuxwdfunyfsymjhmexx.supabase.co" action=accept comment="MyNet Supabase IP" }} on-error={{}}
 
 # 5. Ensure Hotspot User Profile & Gateway Auto-Login User exist
-/ip hotspot user profile
-:do {{ :if ([:len [find name="default-billing"]] = 0) do={{ add name="default-billing" shared-users=unlimited keepalive-timeout=5m status-autorefresh=1m transparent-proxy=no }} else={{ set [find name="default-billing"] shared-users=unlimited }} }} on-error={{}}
-/ip hotspot user
-:do {{ :if ([:len [find name="mynet"]] = 0) do={{ add name="mynet" password="mynet123" profile="default-billing" comment="MyNet Gateway" }} }} on-error={{}}
+:do {{ /ip hotspot user profile add name="default-billing" shared-users=unlimited keepalive-timeout=5m }} on-error={{}}
+:do {{ /ip hotspot user profile set [find name="default-billing"] shared-users=unlimited }} on-error={{}}
+:do {{ /ip hotspot user add name="mynet" password="mynet123" profile="default-billing" }} on-error={{}}
 
-:if ([:len [/ip hotspot find disabled=no]] = 0) do={{ :put "WARNING: No active Hotspot server exists on this router! Run Hotspot Setup first." }}
+:put "Active Hotspots: $[:len [/ip hotspot find disabled=no]]"
 :put "MyNet Hotspot configuration applied for {router_name}! Hotspot Portal Link: {portal_url}"
 """
 
