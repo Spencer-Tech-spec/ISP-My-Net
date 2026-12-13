@@ -6,8 +6,15 @@ import socket
 import secrets
 import string
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from app.database import supabase
+from app.utils.router_heartbeat import (
+    get_recent_heartbeat,
+    in_cold_boot_grace,
+    is_private_or_local_host,
+    record_heartbeat,
+    safe_update_router_status,
+)
 
 router = APIRouter(
     prefix="/mikrotik",
@@ -273,6 +280,13 @@ async def generate_router_script(router_id: int):
 
     redirect_target = f"{portal_url}&hs-name={encoded_router_name}&link-login=\\$(link-login-esc)&mac=\\$(mac-esc)"
 
+    router_isp_id = str(router_data.get("isp_id") or "").strip() if router_data else ""
+    hb_url = (
+        f"https://isp-my-net.onrender.com/api/mikrotik/heartbeat/{router_id}/{router_isp_id}"
+        if router_isp_id
+        else f"https://isp-my-net.onrender.com/api/mikrotik/heartbeat/{router_id}"
+    )
+
     script = f"""# ============================================================
 # MY NET BILLING - MIKROTIK HOTSPOT CONFIGURATION SCRIPT
 # Router: {router_name} (ID: {router_id})
@@ -395,6 +409,16 @@ async def generate_router_script(router_id: int):
 :put "Hotspot login.html updated count: $updated"
 }}
 
+# 5. Ensure Hotspot User Profile & Gateway Auto-Login User exist
+:do {{ /ip hotspot user profile add name="default-billing" shared-users=unlimited keepalive-timeout=5m }} on-error={{}}
+:do {{ /ip hotspot user profile set [find name="default-billing"] shared-users=unlimited }} on-error={{}}
+:do {{ /ip hotspot user add name="mynet" password="mynet123" profile="default-billing" }} on-error={{}}
+
+# 6. Enable 45s Outbound Cloud Heartbeat (keeps private-IP/CGNAT routers Online & enables SMS alerts)
+:do {{ /system scheduler remove [find name="mynet-heartbeat"] }} on-error={{}}
+:do {{ /system scheduler add name="mynet-heartbeat" interval=45s start-time=startup on-event=":do {{ /tool fetch url={hb_url} output=none check-certificate=no }} on-error={{}}" }} on-error={{}}
+:do {{ /tool fetch url={hb_url} output=none check-certificate=no }} on-error={{}}
+
 :put "Active Hotspots: $[:len [/ip hotspot find disabled=no]]"
 :put "MyNet Hotspot configuration applied for {router_name}! Hotspot Portal Link: {portal_url}"
 """
@@ -436,10 +460,49 @@ async def delete_router(router_id: int):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to delete router: {str(e)}")
 
+@router.get("/heartbeat/{router_id}")
+@router.get("/heartbeat/{router_id}/{isp_token}")
+async def router_heartbeat(router_id: int, isp_token: Optional[str] = None, isp_id: Optional[str] = None):
+    """Receives periodic outbound /tool fetch heartbeats from MikroTik routers (for private LAN / CGNAT setups)."""
+    if not supabase:
+        raise HTTPException(status_code=500, detail="Database client unavailable")
+
+    res = supabase.table("mikrotik_routers").select("*").eq("id", router_id).limit(1).execute()
+    router_row = (res.data or [None])[0]
+    if not router_row:
+        raise HTTPException(status_code=404, detail="Router not found")
+
+    expected_isp = str(router_row.get("isp_id") or "").strip()
+    supplied_isp = str(isp_token or isp_id or "").strip()
+    if expected_isp and supplied_isp != expected_isp:
+        raise HTTPException(status_code=403, detail="Invalid router tenant token")
+
+    prev_status = str(router_row.get("last_known_status") or router_row.get("status") or "online").lower()
+    hb_dt = record_heartbeat(router_id)
+    safe_update_router_status(supabase, router_id, True)
+
+    if prev_status == "offline" and expected_isp:
+        try:
+            from app.routers.sms_alerts import _dispatch_router_sms
+
+            t_res = supabase.table("isp_tenants").select("*").eq("id", expected_isp).limit(1).execute()
+            tenant = (t_res.data or [None])[0]
+            if tenant and tenant.get("sms_alert_enabled"):
+                r_name = router_row.get("name") or f"Router #{router_id}"
+                company = tenant.get("company_name") or "My Net ISP"
+                time_str = hb_dt.strftime("%H:%M UTC")
+                msg = f"[{company} RECOVERY] MikroTik '{r_name}' ({router_row.get('host')}) is back ONLINE at {time_str}."
+                _dispatch_router_sms(tenant, router_row, msg)
+        except Exception as sms_err:
+            print(f"[Heartbeat Recovery SMS Error] {sms_err}")
+
+    return {"status": "ok", "router_id": router_id, "last_seen": hb_dt.isoformat()}
+
+
 @router.get("/routers/live-status")
 async def check_all_routers_status():
     """
-    Checks the real-time reachability of all registered routers and reports Online / Offline.
+    Checks the real-time reachability of all registered routers (TCP socket + recent outbound heartbeat).
     """
     if not supabase:
         return {"status": "error", "routers": []}
@@ -454,7 +517,9 @@ async def check_all_routers_status():
             port = int(r.get("port") or 8728)
             is_online = False
             latency_ms = None
-            
+            online_via = None
+            hb_dt = get_recent_heartbeat(r["id"])
+
             if host:
                 try:
                     import time
@@ -463,22 +528,34 @@ async def check_all_routers_status():
                     s.settimeout(2.0)
                     conn_res = s.connect_ex((host, port))
                     s.close()
-                    latency_ms = round((time.time() - start_t) * 1000, 1)
-                    is_online = (conn_res == 0)
+                    if conn_res == 0:
+                        latency_ms = round((time.time() - start_t) * 1000, 1)
+                        is_online = True
+                        online_via = "tcp"
                 except Exception:
                     is_online = False
 
-            now_iso = datetime.utcnow().isoformat()
+            if not is_online and hb_dt:
+                is_online = True
+                online_via = "heartbeat"
+            elif (
+                not is_online
+                and in_cold_boot_grace()
+                and is_private_or_local_host(host)
+                and (str(r.get("last_known_status") or "").lower() == "online" or r.get("is_online") is True)
+            ):
+                is_online = True
+                online_via = "heartbeat_grace"
+
+            now_iso = datetime.now(timezone.utc).isoformat()
             new_status = "online" if is_online else "offline"
-            
-            # Update last_seen and status in database if reachable
-            update_payload = {"status": new_status, "updated_at": now_iso}
-            if is_online:
-                update_payload["last_seen"] = now_iso
-            try:
-                supabase.table("mikrotik_routers").update(update_payload).eq("id", r["id"]).execute()
-            except Exception:
-                pass
+
+            if online_via != "heartbeat_grace":
+                safe_update_router_status(supabase, r["id"], is_online)
+
+            effective_last_seen = (
+                now_iso if online_via == "tcp" else (hb_dt.isoformat() if hb_dt else r.get("last_seen"))
+            )
 
             statuses.append({
                 "id": r["id"],
@@ -486,8 +563,10 @@ async def check_all_routers_status():
                 "host": host,
                 "port": port,
                 "status": new_status,
-                "latency_ms": latency_ms if is_online else None,
-                "last_seen": now_iso if is_online else r.get("last_seen")
+                "online_via": online_via,
+                "is_private_ip": is_private_or_local_host(host),
+                "latency_ms": latency_ms if online_via == "tcp" else None,
+                "last_seen": effective_last_seen,
             })
 
         return {"status": "success", "routers": statuses}

@@ -52,8 +52,8 @@ export default function LinkMikroTikWizardPage() {
         return process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
     };
 
-    const buildFallbackScript = (rid: number, rname: string, pUrl: string) =>
-        buildMikrotikHotspotScript(rid, rname, pUrl);
+    const buildFallbackScript = (rid: number, rname: string, pUrl: string, ispIdVal?: string | null) =>
+        buildMikrotikHotspotScript(rid, rname, pUrl, ispIdVal);
 
     const handleStep1Submit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -115,13 +115,14 @@ export default function LinkMikroTikWizardPage() {
                     const isFreshScript =
                         backendScript.includes("www.ispmynet.site") &&
                         backendScript.includes("walled-garden ip") &&
+                        backendScript.includes("mynet-heartbeat") &&
                         !/isp-my-net-vkvs\.vercel\.app/i.test(backendScript);
-                    setScriptText(isFreshScript ? backendScript : buildFallbackScript(data.id, data.name, generatedPortal));
+                    setScriptText(isFreshScript ? backendScript : buildFallbackScript(data.id, data.name, generatedPortal, data.isp_id || targetIspId));
                 } else {
-                    setScriptText(buildFallbackScript(data.id, data.name, generatedPortal));
+                    setScriptText(buildFallbackScript(data.id, data.name, generatedPortal, data.isp_id || targetIspId));
                 }
             } catch {
-                setScriptText(buildFallbackScript(data.id, data.name, generatedPortal));
+                setScriptText(buildFallbackScript(data.id, data.name, generatedPortal, data.isp_id || targetIspId));
             }
 
             setStep(2);

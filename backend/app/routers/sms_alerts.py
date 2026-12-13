@@ -18,6 +18,12 @@ import requests
 
 from app.database import supabase
 from app.utils.sms import send_sms, format_sms_phone
+from app.utils.router_heartbeat import (
+    get_recent_heartbeat,
+    in_cold_boot_grace,
+    is_private_or_local_host,
+    safe_update_router_status,
+)
 from app.routers.payhero import (
     get_platform_payhero_credentials,
     send_payhero_stk,
@@ -228,16 +234,21 @@ def run_router_health_check_and_alert() -> dict:
             except Exception:
                 is_online = False
 
+        hb_dt = get_recent_heartbeat(r["id"])
+        if not is_online and hb_dt:
+            is_online = True
+        elif (
+            not is_online
+            and in_cold_boot_grace()
+            and is_private_or_local_host(host)
+            and (str(r.get("last_known_status") or "").lower() == "online" or r.get("is_online") is True)
+        ):
+            # Allow one cold-boot window for a private-IP router to send its 45s heartbeat
+            continue
+
         new_status = "online" if is_online else "offline"
         prev_status = (r.get("last_known_status") or r.get("status") or "online").lower()
-
-        update_payload = {
-            "status": new_status,
-            "last_known_status": new_status,
-            "updated_at": now_iso,
-        }
-        if is_online:
-            update_payload["last_seen"] = now_iso
+        new_last_alert_at = None
 
         isp_id = r.get("isp_id")
         tenant = tenants_by_id.get(isp_id) if isp_id else None
@@ -279,7 +290,7 @@ def run_router_health_check_and_alert() -> dict:
                         "status": "failed",
                         "provider_response": "Router went OFFLINE, but SMS Alerts are disabled or wallet is empty.",
                     }).execute()
-                update_payload["last_alert_sent_at"] = now_iso
+                new_last_alert_at = now_iso
 
             # Case 2: Router came back online after being offline
             elif is_online and prev_status == "offline" and tenant.get("sms_alert_enabled"):
@@ -289,10 +300,7 @@ def run_router_health_check_and_alert() -> dict:
                 sent = _dispatch_router_sms(tenant, r, msg)
                 alerts_sent += sent
 
-        try:
-            supabase.table("mikrotik_routers").update(update_payload).eq("id", r["id"]).execute()
-        except Exception:
-            pass
+        safe_update_router_status(supabase, r["id"], is_online, last_alert_sent_at=new_last_alert_at)
 
         summary.append({"id": r.get("id"), "name": r.get("name"), "status": new_status})
 

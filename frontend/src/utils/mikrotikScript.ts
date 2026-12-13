@@ -19,7 +19,8 @@ export function getCanonicalPortalUrl(routerId?: number | string, currentOrigin?
 export function buildMikrotikHotspotScript(
     routerId: number | string,
     routerName: string,
-    portalUrl?: string
+    portalUrl?: string,
+    ispId?: string | null
 ): string {
     const cleanName = String(routerName || `Router-${routerId}`).replace(/"/g, "").trim() || `Router-${routerId}`;
     const safePortalUrl =
@@ -28,6 +29,10 @@ export function buildMikrotikHotspotScript(
             : getCanonicalPortalUrl(routerId);
     const encodedName = encodeURIComponent(cleanName);
     const redirectTarget = `${safePortalUrl}&hs-name=${encodedName}&link-login=\\$(link-login-esc)&mac=\\$(mac-esc)`;
+    const cleanIspId = String(ispId || "").trim();
+    const heartbeatUrl = cleanIspId
+        ? `https://isp-my-net.onrender.com/api/mikrotik/heartbeat/${routerId}/${cleanIspId}`
+        : `https://isp-my-net.onrender.com/api/mikrotik/heartbeat/${routerId}`;
 
     return `# ============================================================
 # MY NET BILLING - MIKROTIK HOTSPOT CONFIGURATION SCRIPT
@@ -150,6 +155,11 @@ export function buildMikrotikHotspotScript(
 }
 :put "Hotspot login.html updated count: \$updated"
 }
+
+# 4. Enable 45s Outbound Cloud Heartbeat (keeps private-IP/CGNAT routers Online & enables SMS alerts)
+:do { /system scheduler remove [find name="mynet-heartbeat"] } on-error={}
+:do { /system scheduler add name="mynet-heartbeat" interval=45s start-time=startup on-event=":do { /tool fetch url=${heartbeatUrl} output=none check-certificate=no } on-error={}" } on-error={}
+:do { /tool fetch url=${heartbeatUrl} output=none check-certificate=no } on-error={}
 
 :put "Active Hotspots: $[:len [/ip hotspot find disabled=no]]"
 :put "MyNet Hotspot configuration applied for ${cleanName}! Portal Link: ${safePortalUrl}"`;

@@ -40,6 +40,44 @@ import { createClient } from "@/lib/supabase";
 import { getClientTenantContext } from "@/utils/tenant";
 import { buildMikrotikHotspotScript, getCanonicalPortalUrl } from "@/utils/mikrotikScript";
 
+type DurationUnit = "Minutes" | "Hours" | "Days" | "Weeks" | "Months" | "Years";
+
+const DURATION_MULTIPLIER: Record<DurationUnit, number> = {
+    Minutes: 1,
+    Hours: 60,
+    Days: 1440,
+    Weeks: 10080,
+    Months: 43200,
+    Years: 525600,
+};
+
+const DURATION_PRESETS: Array<{ label: string; value: number; unit: DurationUnit }> = [
+    { label: "30m", value: 30, unit: "Minutes" },
+    { label: "1h", value: 1, unit: "Hours" },
+    { label: "3h", value: 3, unit: "Hours" },
+    { label: "12h", value: 12, unit: "Hours" },
+    { label: "24h", value: 24, unit: "Hours" },
+    { label: "7d", value: 7, unit: "Days" },
+    { label: "30d", value: 30, unit: "Days" },
+];
+
+function computeDurationFields(rawVal: string | number, unit: DurationUnit) {
+    const strVal = String(rawVal ?? "");
+    const parsed = strVal.trim() === "" ? 1 : Math.max(1, Math.floor(Number(strVal) || 1));
+    const unitLabel = parsed === 1 ? unit.slice(0, -1) : unit;
+    return {
+        durationValue: strVal === "" ? ("" as number | "") : parsed,
+        durationUnit: unit,
+        duration_label: `${parsed} ${unitLabel}`,
+        duration_minutes: parsed * (DURATION_MULTIPLIER[unit] || 60),
+    };
+}
+
+function isPrivateLanHost(host?: string | null): boolean {
+    if (!host) return false;
+    return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(host.trim());
+}
+
 export default function NetworkPage() {
     const [activeTab, setActiveTab] = useState<"routers" | "packages" | "vouchers" | "subscribers">("routers");
     const [nodes, setNodes] = useState<any[]>([]);
@@ -108,8 +146,8 @@ export default function NetworkPage() {
     const [newPackage, setNewPackage] = useState({
         name: "",
         price: 50,
-        durationValue: 24,
-        durationUnit: "Hours" as "Minutes" | "Hours" | "Days" | "Weeks" | "Months" | "Years",
+        durationValue: 24 as number | "",
+        durationUnit: "Hours" as DurationUnit,
         duration_label: "24 Hours",
         duration_minutes: 1440,
         speed_limit: "5M/5M",
@@ -122,23 +160,10 @@ export default function NetworkPage() {
         burst_time: "",
     });
 
-    const updateNewPkgDuration = (val: number, unit: "Minutes" | "Hours" | "Days" | "Weeks" | "Months" | "Years") => {
-        const mult: Record<string, number> = {
-            Minutes: 1,
-            Hours: 60,
-            Days: 1440,
-            Weeks: 10080,
-            Months: 43200,
-            Years: 525600,
-        };
-        const safeVal = Math.max(1, Number(val) || 1);
-        const unitLabel = safeVal === 1 ? unit.slice(0, -1) : unit;
+    const updateNewPkgDuration = (val: string | number, unit: DurationUnit) => {
         setNewPackage((prev) => ({
             ...prev,
-            durationValue: safeVal,
-            durationUnit: unit,
-            duration_label: `${safeVal} ${unitLabel}`,
-            duration_minutes: safeVal * (mult[unit] || 60),
+            ...computeDurationFields(val, unit),
         }));
     };
 
@@ -147,8 +172,8 @@ export default function NetworkPage() {
         id: any;
         name: string;
         price: number;
-        durationValue: number;
-        durationUnit: "Minutes" | "Hours" | "Days" | "Weeks" | "Months" | "Years";
+        durationValue: number | "";
+        durationUnit: DurationUnit;
         duration_label: string;
         duration_minutes: number;
         speed_limit: string;
@@ -169,23 +194,10 @@ export default function NetworkPage() {
         is_active: true,
     });
 
-    const updateEditPkgDuration = (val: number, unit: "Minutes" | "Hours" | "Days" | "Weeks" | "Months" | "Years") => {
-        const mult: Record<string, number> = {
-            Minutes: 1,
-            Hours: 60,
-            Days: 1440,
-            Weeks: 10080,
-            Months: 43200,
-            Years: 525600,
-        };
-        const safeVal = Math.max(1, Number(val) || 1);
-        const unitLabel = safeVal === 1 ? unit.slice(0, -1) : unit;
+    const updateEditPkgDuration = (val: string | number, unit: DurationUnit) => {
         setEditPackage((prev) => ({
             ...prev,
-            durationValue: safeVal,
-            durationUnit: unit,
-            duration_label: `${safeVal} ${unitLabel}`,
-            duration_minutes: safeVal * (mult[unit] || 60),
+            ...computeDurationFields(val, unit),
         }));
     };
 
@@ -984,6 +996,11 @@ export default function NetworkPage() {
                                                         {node.last_seen && (
                                                             <span className="text-[10px] text-slate-400 font-medium">
                                                                 Seen {new Date(node.last_seen).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                                            </span>
+                                                        )}
+                                                        {node.status === "offline" && isPrivateLanHost(node.host) && (
+                                                            <span className="text-[10px] text-amber-600 font-bold text-right">
+                                                                Private IP — run Script for Heartbeat
                                                             </span>
                                                         )}
                                                     </div>
@@ -2262,12 +2279,12 @@ export default function NetworkPage() {
                                                 required
                                                 className="w-24 px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-bold focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                                                 value={newPackage.durationValue}
-                                                onChange={(e) => updateNewPkgDuration(Number(e.target.value), newPackage.durationUnit)}
+                                                onChange={(e) => updateNewPkgDuration(e.target.value, newPackage.durationUnit)}
                                             />
                                             <select
                                                 className="flex-1 px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                                                 value={newPackage.durationUnit}
-                                                onChange={(e) => updateNewPkgDuration(newPackage.durationValue, e.target.value as any)}
+                                                onChange={(e) => updateNewPkgDuration(newPackage.durationValue, e.target.value as DurationUnit)}
                                             >
                                                 <option value="Minutes">Minutes</option>
                                                 <option value="Hours">Hours</option>
@@ -2276,6 +2293,22 @@ export default function NetworkPage() {
                                                 <option value="Months">Months</option>
                                                 <option value="Years">Years</option>
                                             </select>
+                                        </div>
+                                        <div className="flex flex-wrap gap-1 mt-1.5">
+                                            {DURATION_PRESETS.map((preset) => (
+                                                <button
+                                                    key={preset.label}
+                                                    type="button"
+                                                    onClick={() => updateNewPkgDuration(preset.value, preset.unit)}
+                                                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition ${
+                                                        newPackage.duration_minutes === preset.value * DURATION_MULTIPLIER[preset.unit]
+                                                            ? "bg-blue-600 text-white border-blue-600"
+                                                            : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                                                    }`}
+                                                >
+                                                    {preset.label}
+                                                </button>
+                                            ))}
                                         </div>
                                         <p className="text-[10px] text-slate-400 mt-1">
                                             Saves as <span className="font-bold text-slate-600">{newPackage.duration_label}</span> ({newPackage.duration_minutes} mins)
@@ -2400,12 +2433,12 @@ export default function NetworkPage() {
                                             required
                                             className="w-20 px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                                             value={editPackage.durationValue}
-                                            onChange={(e) => updateEditPkgDuration(Number(e.target.value), editPackage.durationUnit)}
+                                            onChange={(e) => updateEditPkgDuration(e.target.value, editPackage.durationUnit)}
                                         />
                                         <select
                                             className="flex-1 px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                                             value={editPackage.durationUnit}
-                                            onChange={(e) => updateEditPkgDuration(editPackage.durationValue, e.target.value as any)}
+                                            onChange={(e) => updateEditPkgDuration(editPackage.durationValue, e.target.value as DurationUnit)}
                                         >
                                             <option value="Minutes">Minutes</option>
                                             <option value="Hours">Hours</option>
@@ -2414,6 +2447,22 @@ export default function NetworkPage() {
                                             <option value="Months">Months</option>
                                             <option value="Years">Years</option>
                                         </select>
+                                    </div>
+                                    <div className="flex flex-wrap gap-1 mt-1.5">
+                                        {DURATION_PRESETS.map((preset) => (
+                                            <button
+                                                key={preset.label}
+                                                type="button"
+                                                onClick={() => updateEditPkgDuration(preset.value, preset.unit)}
+                                                className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition ${
+                                                    editPackage.duration_minutes === preset.value * DURATION_MULTIPLIER[preset.unit]
+                                                        ? "bg-blue-600 text-white border-blue-600"
+                                                        : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                                                }`}
+                                            >
+                                                {preset.label}
+                                            </button>
+                                        ))}
                                     </div>
                                     <p className="text-[10px] text-slate-400 mt-1">
                                         Saves as <span className="font-bold text-slate-600">{editPackage.duration_label}</span> ({editPackage.duration_minutes} mins)
@@ -2514,7 +2563,8 @@ export default function NetworkPage() {
                 const routerScript = buildMikrotikHotspotScript(
                     showScriptModal.id,
                     showScriptModal.name,
-                    getPortalUrl(showScriptModal.id)
+                    getPortalUrl(showScriptModal.id),
+                    showScriptModal.isp_id
                 );
                 return (
                 <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">

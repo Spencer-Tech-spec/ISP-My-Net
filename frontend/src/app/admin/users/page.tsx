@@ -81,18 +81,30 @@ function formatExpiry(expiry?: string | null) {
     if (isNaN(exp.getTime())) return { label: "—", sub: "", tone: "text-slate-400" };
     const now = new Date();
     const diffMs = exp.getTime() - now.getTime();
-    const diffDays = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
     const dateStr = exp.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
-    const timeStr = exp.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+    const timeStr = exp.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: true });
 
     if (diffMs <= 0) {
-        return { label: "Expired", sub: `${dateStr} ${timeStr}`, tone: "text-rose-600 font-bold" };
+        return { label: "Expired", sub: `${dateStr}, ${timeStr}`, tone: "text-rose-600 font-bold" };
     }
-    if (exp.toDateString() === now.toDateString()) {
-        return { label: "Expires today", sub: timeStr, tone: "text-amber-600 font-bold" };
+    const totalMins = Math.max(1, Math.round(diffMs / 60000));
+    if (totalMins < 60) {
+        return { label: `In ${totalMins} min${totalMins === 1 ? "" : "s"}`, sub: `${dateStr}, ${timeStr}`, tone: "text-amber-600 font-bold" };
     }
+    const totalHours = Math.round(totalMins / 60);
+    if (totalHours < 48) {
+        const hrs = Math.floor(totalMins / 60);
+        const mins = totalMins % 60;
+        const hrsLabel = mins > 0 && hrs < 12 ? `In ${hrs}h ${mins}m` : `In ${totalHours} hr${totalHours === 1 ? "" : "s"}`;
+        return {
+            label: hrsLabel,
+            sub: `${dateStr}, ${timeStr}`,
+            tone: totalHours <= 12 ? "text-amber-600 font-bold" : "text-slate-800 font-semibold",
+        };
+    }
+    const diffDays = Math.round(diffMs / (1000 * 60 * 60 * 24));
     if (diffDays <= 7) {
-        return { label: `In ${diffDays} day${diffDays === 1 ? "" : "s"}`, sub: dateStr, tone: "text-slate-800 font-semibold" };
+        return { label: `In ${diffDays} day${diffDays === 1 ? "" : "s"}`, sub: `${dateStr}, ${timeStr}`, tone: "text-slate-800 font-semibold" };
     }
     return { label: dateStr, sub: timeStr, tone: "text-slate-700 font-medium" };
 }

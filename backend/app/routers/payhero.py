@@ -346,6 +346,15 @@ def _create_hotspot_voucher_for_tx(tx_row: dict, receipt: str) -> Optional[dict]
 
     router_id, package_id = _parse_tx_metadata(tx_row.get("account_reference") or tx_row.get("result_desc", ""))
     amount = int(round(float(tx_row.get("amount") or 0)))
+    effective_isp_id = tx_row.get("isp_id")
+    if not effective_isp_id and router_id:
+        try:
+            rr = supabase.table("mikrotik_routers").select("isp_id").eq("id", router_id).limit(1).execute()
+            if rr.data:
+                effective_isp_id = rr.data[0].get("isp_id")
+        except Exception:
+            pass
+
     pkg = None
     try:
         if package_id:
@@ -353,11 +362,17 @@ def _create_hotspot_voucher_for_tx(tx_row: dict, receipt: str) -> Optional[dict]
             if p_res.data:
                 pkg = p_res.data[0]
         if not pkg and amount > 0:
-            p_res = supabase.table("hotspot_packages").select("*").eq("price", amount).limit(1).execute()
+            q = supabase.table("hotspot_packages").select("*").eq("price", amount)
+            if effective_isp_id:
+                q = q.eq("isp_id", effective_isp_id)
+            p_res = q.limit(1).execute()
             if p_res.data:
                 pkg = p_res.data[0]
     except Exception:
         pass
+
+    if not effective_isp_id and pkg:
+        effective_isp_id = pkg.get("isp_id")
 
     duration_minutes = int(pkg.get("duration_minutes") or 60) if pkg else 60
     package_name = pkg.get("name") if pkg else f"Hotspot KES {amount}"
@@ -379,6 +394,7 @@ def _create_hotspot_voucher_for_tx(tx_row: dict, receipt: str) -> Optional[dict]
         "allocated_by": "payhero",
         "used_at": now.isoformat(),
         "expires_at": expires_at,
+        **({"isp_id": effective_isp_id} if effective_isp_id else {}),
     }
     try:
         ins = supabase.table("hotspot_vouchers").insert(voucher_payload).execute()
