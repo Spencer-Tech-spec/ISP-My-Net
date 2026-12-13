@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import crypto from "crypto";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://asuxwdfunyfsymjhmexx.supabase.co";
 const SERVICE_KEY =
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFzdXh3ZGZ1bnlmc3ltamhtZXh4Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc3MDM2NDQxMiwiZXhwIjoyMDg1OTQwNDEyfQ.2pRrcX7n_40pGrq6QTCtNA4_ThEs9YZQCgfsI3Zzqzk";
+    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFzdXh3ZGZ1bnlmc3ltamhtZXh4Iiwicm9sZSIsImlhdCI6MTc3MDM2NDQxMiwiZXhwIjoyMDg1OTQwNDEyfQ.2pRrcX7n_40pGrq6QTCtNA4_ThEs9YZQCgfsI3Zzqzk";
 
 function getAdminClient() {
     return createClient(SUPABASE_URL, SERVICE_KEY, {
@@ -16,6 +17,274 @@ function getAdminClient() {
 }
 
 const ADMIN_ROLES = new Set(["owner", "admin", "super_admin", "staff", "technician", "manager", "accountant"]);
+
+function normalizePhoneKey(val: unknown): string {
+    const digits = String(val || "").replace(/\D/g, "");
+    if (!digits) return "";
+    return digits.length >= 9 ? digits.slice(-9) : digits;
+}
+
+function parseSafeDate(val: unknown): string | null {
+    const raw = String(val || "").trim();
+    if (!raw) return null;
+    const normalized = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/.test(raw) ? raw.replace(" ", "T") : raw;
+    const dt = new Date(normalized);
+    if (!isNaN(dt.getTime())) return dt.toISOString();
+    const dtRaw = new Date(raw);
+    return isNaN(dtRaw.getTime()) ? null : dtRaw.toISOString();
+}
+
+function isRealEmail(val: unknown): string {
+    const s = String(val || "").trim().toLowerCase();
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s) ? s : "";
+}
+
+async function listAllAuthUsersMeta(supabase: ReturnType<typeof getAdminClient>) {
+    const metaById = new Map<string, any>();
+    const idByEmail = new Map<string, string>();
+    try {
+        let page = 1;
+        while (page <= 5) {
+            const { data, error } = await supabase.auth.admin.listUsers({ page, perPage: 1000 });
+            if (error || !data?.users?.length) break;
+            for (const u of data.users) {
+                metaById.set(String(u.id), u.user_metadata || {});
+                if (u.email) idByEmail.set(String(u.email).toLowerCase(), String(u.id));
+            }
+            if (data.users.length < 1000) break;
+            page++;
+        }
+    } catch {
+        // non-fatal
+    }
+    return { metaById, idByEmail };
+}
+
+function extractCoreProfileRow(fullRow: Record<string, any>) {
+    const core: Record<string, any> = {
+        id: fullRow.id,
+        full_name: fullRow.full_name,
+        phone: fullRow.phone,
+        plan: fullRow.plan,
+        status: fullRow.status,
+        role: fullRow.role || "subscriber",
+        updated_at: fullRow.updated_at || new Date().toISOString(),
+    };
+    if (fullRow.email !== undefined) core.email = fullRow.email;
+    if (fullRow.username !== undefined && fullRow.username !== null) core.username = fullRow.username;
+    if (fullRow.address !== undefined) core.address = fullRow.address;
+    if (fullRow.isp_id !== undefined) core.isp_id = fullRow.isp_id;
+    return core;
+}
+
+async function upsertProfileSafe(
+    supabase: ReturnType<typeof getAdminClient>,
+    fullRow: Record<string, any>
+) {
+    let payload: Record<string, any> = { ...fullRow };
+    let { data, error } = await supabase
+        .from("profiles")
+        .upsert(payload, { onConflict: "id" })
+        .select()
+        .maybeSingle();
+
+    if (error && (error.code === "PGRST204" || error.message?.includes("column"))) {
+        payload = extractCoreProfileRow(fullRow);
+        const fb = await supabase
+            .from("profiles")
+            .upsert(payload, { onConflict: "id" })
+            .select()
+            .maybeSingle();
+        data = fb.data;
+        error = fb.error;
+    }
+
+    // Handle username uniqueness conflict (23505) cleanly
+    if (error && (error.code === "23505" || error.message?.toLowerCase().includes("username"))) {
+        const retryPayload = { ...payload };
+        if (retryPayload.username) {
+            retryPayload.username = `${String(retryPayload.username).slice(0, 20)}_${String(fullRow.id).slice(0, 6)}`;
+        } else {
+            delete retryPayload.username;
+        }
+        const r1 = await supabase
+            .from("profiles")
+            .upsert(retryPayload, { onConflict: "id" })
+            .select()
+            .maybeSingle();
+        data = r1.data;
+        error = r1.error;
+
+        if (error && error.code === "23505") {
+            delete retryPayload.username;
+            const r2 = await supabase
+                .from("profiles")
+                .upsert(retryPayload, { onConflict: "id" })
+                .select()
+                .maybeSingle();
+            data = r2.data;
+            error = r2.error;
+        }
+    }
+
+    return { data, error };
+}
+
+interface ProvisionContext {
+    ispId: string | null;
+    routerNameMap: Map<string, { id: number; name: string }>;
+    existingByEmail: Map<string, string>;
+    existingByPhone: Map<string, string>;
+    authUsersByEmail: Map<string, string>;
+    authLoaded: boolean;
+}
+
+async function provisionSubscriberProfile(
+    supabase: ReturnType<typeof getAdminClient>,
+    rawRow: Record<string, any>,
+    ctx: ProvisionContext
+) {
+    const phone = String(rawRow.phone || rawRow.mobile || rawRow.phone_number || "").trim();
+    const realEmail = isRealEmail(rawRow.email);
+    const firstLast = [rawRow.first_name, rawRow.last_name].filter(Boolean).join(" ").trim();
+    const fullName =
+        firstLast ||
+        String(rawRow.full_name || rawRow.customer_name || rawRow.name || rawRow.username || phone || "Subscriber").trim();
+
+    const rawUsernameCandidate = String(rawRow.username || rawRow.name || "").trim();
+    const safeUsername = rawUsernameCandidate.length >= 3 ? rawUsernameCandidate : null;
+
+    const plan = String(rawRow.package || rawRow.plan || "Basic").trim() || "Basic";
+    const status = String(rawRow.status || "Active").trim() || "Active";
+    const connTypeRaw = String(rawRow.type || rawRow.connection_type || "pppoe").toLowerCase();
+    const connectionType = connTypeRaw.includes("hotspot") ? "hotspot" : "pppoe";
+    const pppoePassword = String(rawRow.pppoe_password || rawRow.password || "").trim() || null;
+    const expiryIso = parseSafeDate(rawRow.expiry_date || rawRow.expiry);
+    const macAddress = String(rawRow.mac_address || "").trim() || null;
+    const ipAddress = String(rawRow.ip_address || "").trim() || null;
+    const accountNumber = String(rawRow.account_number || rawRow.id_number || "").trim() || null;
+    const comment = String(rawRow.comment || rawRow.address || "").trim() || null;
+
+    let routerId: number | null = rawRow.router_id ? Number(rawRow.router_id) : null;
+    let routerName: string | null = String(rawRow.nas || rawRow.router_name || rawRow.router || "").trim() || null;
+    if (!routerId && routerName) {
+        const matched = ctx.routerNameMap.get(routerName.toLowerCase());
+        if (matched) {
+            routerId = matched.id;
+            routerName = matched.name;
+        }
+    }
+
+    const meta: Record<string, any> = {
+        full_name: fullName,
+        role: "subscriber",
+        ...(ctx.ispId ? { isp_id: ctx.ispId } : {}),
+        connection_type: connectionType,
+        ...(pppoePassword ? { pppoe_password: pppoePassword } : {}),
+        ...(routerId ? { router_id: routerId } : {}),
+        ...(routerName ? { router_name: routerName } : {}),
+        ...(expiryIso ? { expiry_date: expiryIso } : {}),
+        ...(macAddress ? { mac_address: macAddress } : {}),
+        ...(ipAddress ? { ip_address: ipAddress } : {}),
+        ...(accountNumber ? { account_number: accountNumber } : {}),
+        ...(comment ? { comment } : {}),
+    };
+
+    const phoneKey = normalizePhoneKey(phone);
+    let uid: string | null =
+        (realEmail && ctx.existingByEmail.get(realEmail)) ||
+        (phoneKey && ctx.existingByPhone.get(phoneKey)) ||
+        null;
+
+    if (uid) {
+        await supabase.auth.admin.updateUserById(uid, { user_metadata: meta }).catch(() => {});
+    } else {
+        const phoneDigits = phone.replace(/\D/g, "") || "user";
+        const synthEmail = `sub.${phoneDigits}.${crypto.randomBytes(4).toString("hex")}@subscriber.ispmynet.site`;
+        const authEmail = realEmail || synthEmail;
+        const authPass = pppoePassword && pppoePassword.length >= 6
+            ? pppoePassword
+            : `Sub#${crypto.randomBytes(6).toString("hex")}`;
+
+        let createRes = await supabase.auth.admin.createUser({
+            email: authEmail,
+            password: authPass,
+            email_confirm: true,
+            user_metadata: meta,
+        });
+
+        if (createRes.error && /already|registered|exists/i.test(createRes.error.message || "")) {
+            if (!ctx.authLoaded) {
+                const { idByEmail } = await listAllAuthUsersMeta(supabase);
+                for (const [k, v] of idByEmail.entries()) ctx.authUsersByEmail.set(k, v);
+                ctx.authLoaded = true;
+            }
+            const existingAuthId = ctx.authUsersByEmail.get(authEmail.toLowerCase());
+            if (existingAuthId) {
+                uid = existingAuthId;
+                await supabase.auth.admin.updateUserById(uid, { user_metadata: meta }).catch(() => {});
+            } else if (!realEmail) {
+                // Retry once with new random email if synthetic happened to collide
+                const retryEmail = `sub.${phoneDigits}.${crypto.randomBytes(5).toString("hex")}@subscriber.ispmynet.site`;
+                createRes = await supabase.auth.admin.createUser({
+                    email: retryEmail,
+                    password: authPass,
+                    email_confirm: true,
+                    user_metadata: meta,
+                });
+            }
+        }
+
+        if (!uid) {
+            if (createRes.error || !createRes.data?.user?.id) {
+                return {
+                    error: createRes.error?.message || "Failed to provision subscriber auth identity",
+                    subscriber: null,
+                };
+            }
+            uid = createRes.data.user.id;
+        }
+    }
+
+    if (realEmail && uid) ctx.existingByEmail.set(realEmail, uid);
+    if (phoneKey && uid) ctx.existingByPhone.set(phoneKey, uid);
+
+    const profileRow: Record<string, any> = {
+        id: uid,
+        full_name: fullName,
+        phone: phone || "N/A",
+        plan,
+        status,
+        role: "subscriber",
+        updated_at: new Date().toISOString(),
+    };
+    if (safeUsername) profileRow.username = safeUsername;
+    if (realEmail) profileRow.email = realEmail;
+    if (ctx.ispId) profileRow.isp_id = ctx.ispId;
+    if (comment) profileRow.address = comment;
+    if (accountNumber) profileRow.id_number = accountNumber;
+    if (connectionType) profileRow.connection_type = connectionType;
+    if (pppoePassword) profileRow.pppoe_password = pppoePassword;
+    if (routerId) profileRow.router_id = routerId;
+    if (expiryIso) profileRow.expiry_date = expiryIso;
+    if (macAddress) profileRow.mac_address = macAddress;
+    if (ipAddress) profileRow.ip_address = ipAddress;
+
+    const { data, error } = await upsertProfileSafe(supabase, profileRow);
+    if (error) {
+        return { error: error.message, subscriber: null };
+    }
+    return {
+        error: null,
+        subscriber: {
+            ...(data || {}),
+            connection_type: data?.connection_type || connectionType,
+            router_id: data?.router_id || routerId,
+            router_name: routerName || null,
+            expiry_date: data?.expiry_date || expiryIso,
+        },
+    };
+}
 
 // GET — List registered ISPs (for Super Admin), end-user subscribers (for ISP Owners), or single subscriber detail (?id=...)
 export async function GET(request: Request) {
@@ -56,7 +325,6 @@ export async function GET(request: Request) {
                 const isOnline = !isExpired && ["active", "rescued"].includes(String(v.status || "").toLowerCase());
                 const routerObj = v.router_id ? routerMap.get(String(v.router_id)) : null;
 
-                // Fetch related payments by phone_number or voucher code
                 let payments: any[] = [];
                 if (v.phone_number) {
                     const { data: txData } = await supabase
@@ -67,7 +335,6 @@ export async function GET(request: Request) {
                         .limit(50);
                     payments = txData || [];
                 }
-                // Also fetch all vouchers for the same phone number for package history
                 let pkgHistory: any[] = [v];
                 if (v.phone_number) {
                     const { data: vhData } = await supabase
@@ -124,6 +391,9 @@ export async function GET(request: Request) {
                 return NextResponse.json({ error: "Subscriber not found" }, { status: 404 });
             }
 
+            const { data: authData } = await supabase.auth.admin.getUserById(singleId).catch(() => ({ data: { user: null } }));
+            const meta = authData?.user?.user_metadata || {};
+
             let payments: any[] = [];
             if (p.phone) {
                 const { data: txData } = await supabase
@@ -135,9 +405,11 @@ export async function GET(request: Request) {
                 payments = txData || [];
             }
 
-            const routerObj = p.router_id ? routerMap.get(String(p.router_id)) : null;
+            const effectiveRouterId = p.router_id || meta.router_id || null;
+            const routerObj = effectiveRouterId ? routerMap.get(String(effectiveRouterId)) : null;
+            const effectiveExpiry = p.expiry_date || meta.expiry_date || null;
             const now = new Date();
-            const isExpired = p.expiry_date ? new Date(p.expiry_date) <= now : false;
+            const isExpired = effectiveExpiry ? new Date(effectiveExpiry) <= now : false;
             const isOnline = String(p.status || "").toLowerCase() === "active" && !isExpired && Boolean(p.is_online ?? true);
             const lifetimeValue = payments
                 .filter((tx) => String(tx.status || "").toUpperCase() === "COMPLETED")
@@ -146,13 +418,17 @@ export async function GET(request: Request) {
             return NextResponse.json({
                 subscriber: {
                     ...p,
+                    router_id: effectiveRouterId,
+                    expiry_date: effectiveExpiry,
+                    pppoe_password: p.pppoe_password || meta.pppoe_password || "",
+                    id_number: p.id_number || meta.account_number || "",
                     username: p.username || p.full_name || p.phone,
-                    record_type: p.connection_type || "pppoe",
+                    record_type: p.connection_type || meta.connection_type || "pppoe",
                     is_online: isOnline,
                     last_online: p.last_online || p.updated_at || p.created_at,
-                    router_name: routerObj?.name || "Core Router",
-                    mac_address: p.mac_address || "—",
-                    ip_address: p.ip_address || "Dynamic (PPPoE)",
+                    router_name: routerObj?.name || meta.router_name || "Core Router",
+                    mac_address: p.mac_address || meta.mac_address || "—",
+                    ip_address: p.ip_address || meta.ip_address || "Dynamic (PPPoE)",
                     account_id: `#PP${String(p.id).slice(0, 6).toUpperCase()}`,
                     acquired_via: "Admin / PPPoE",
                     lifetime_value: lifetimeValue,
@@ -206,12 +482,14 @@ export async function GET(request: Request) {
         const { data: profilesData, error } = await supabase
             .from("profiles")
             .select("*")
-            .order("created_at", { ascending: false });
+            .order("created_at", { ascending: false })
+            .limit(2000);
 
         if (error) {
             return NextResponse.json({ error: error.message }, { status: 500 });
         }
 
+        const { metaById } = await listAllAuthUsersMeta(supabase);
         const now = new Date();
 
         // Strict tenant isolation + EXCLUDE admin/staff profiles!
@@ -224,16 +502,21 @@ export async function GET(request: Request) {
                 return true;
             })
             .map((p: any) => {
-                const routerObj = p.router_id ? routerMap.get(String(p.router_id)) : null;
-                const isExpired = p.expiry_date ? new Date(p.expiry_date) <= now : false;
+                const meta = metaById.get(String(p.id)) || {};
+                const effectiveRouterId = p.router_id || meta.router_id || null;
+                const routerObj = effectiveRouterId ? routerMap.get(String(effectiveRouterId)) : null;
+                const effectiveExpiry = p.expiry_date || meta.expiry_date || null;
+                const isExpired = effectiveExpiry ? new Date(effectiveExpiry) <= now : false;
                 const isActive = String(p.status || "").toLowerCase() === "active" && !isExpired;
                 return {
                     ...p,
-                    username: p.username || p.full_name,
-                    record_type: p.connection_type || "pppoe",
+                    router_id: effectiveRouterId,
+                    expiry_date: effectiveExpiry,
+                    username: p.username || p.full_name || p.phone,
+                    record_type: p.connection_type || meta.connection_type || "pppoe",
                     is_online: isActive && Boolean(p.is_online ?? false),
                     last_online: p.last_online || p.updated_at || p.created_at,
-                    router_name: routerObj?.name || "—",
+                    router_name: routerObj?.name || meta.router_name || "—",
                 };
             });
 
@@ -242,7 +525,7 @@ export async function GET(request: Request) {
             .from("hotspot_vouchers")
             .select("*")
             .order("created_at", { ascending: false })
-            .limit(300);
+            .limit(2000);
 
         const hotspotUsers = (vouchersData || [])
             .filter((v: any) => {
@@ -318,156 +601,94 @@ export async function POST(request: Request) {
             return NextResponse.json({ success: true, message: `Compensated ${updatedCount} subscriber(s) by +${days} day(s).` });
         }
 
+        const ispId = body.isp_id || null;
+        const { data: routers } = await supabase.from("mikrotik_routers").select("id, name, isp_id");
+        const routerNameMap = new Map<string, { id: number; name: string }>();
+        for (const r of routers || []) {
+            if (!r.name) continue;
+            const key = String(r.name).trim().toLowerCase();
+            // Prefer routers belonging to this ISP
+            if (!routerNameMap.has(key) || (ispId && String(r.isp_id || "") === String(ispId))) {
+                routerNameMap.set(key, { id: Number(r.id), name: String(r.name) });
+            }
+        }
+
+        let existingQuery = supabase.from("profiles").select("id, email, phone").limit(2000);
+        if (ispId) existingQuery = existingQuery.eq("isp_id", ispId);
+        const { data: existingProfiles } = await existingQuery;
+
+        const existingByEmail = new Map<string, string>();
+        const existingByPhone = new Map<string, string>();
+        for (const ep of existingProfiles || []) {
+            if (ep.email) existingByEmail.set(String(ep.email).trim().toLowerCase(), String(ep.id));
+            const pk = normalizePhoneKey(ep.phone);
+            if (pk) existingByPhone.set(pk, String(ep.id));
+        }
+
+        const ctx: ProvisionContext = {
+            ispId,
+            routerNameMap,
+            existingByEmail,
+            existingByPhone,
+            authUsersByEmail: new Map<string, string>(),
+            authLoaded: false,
+        };
+
         // Bulk CSV Import branch
         if (Array.isArray(body.subscribers)) {
-            const ispId = body.isp_id || null;
-            const { data: routers } = await supabase.from("mikrotik_routers").select("id, name");
-            const routerNameMap = new Map<string, number>();
-            for (const r of routers || []) {
-                if (r.name) routerNameMap.set(String(r.name).trim().toLowerCase(), Number(r.id));
-            }
-
-            const rowsToInsert = body.subscribers.map((row: any) => {
-                const fullName =
-                    [row.first_name, row.last_name].filter(Boolean).join(" ").trim() ||
-                    row.full_name ||
-                    row.name ||
-                    row.phone ||
-                    "Subscriber";
-                const rec: Record<string, any> = {
-                    full_name: fullName,
-                    phone: String(row.phone || "N/A").trim(),
-                    plan: row.package || row.plan || "Basic",
-                    status: "Active",
-                    role: "subscriber",
-                };
-                if (row.name || row.username) rec.username = String(row.name || row.username).trim();
-                if (row.email) rec.email = String(row.email).trim();
-                if (ispId) rec.isp_id = ispId;
-                if (row.type) rec.connection_type = String(row.type).toLowerCase().includes("hotspot") ? "hotspot" : "pppoe";
-                if (row.password) rec.pppoe_password = String(row.password);
-                if (row.account_number) rec.id_number = String(row.account_number);
-                if (row.comment) rec.address = String(row.comment);
-                if (row.expiry) {
-                    const dt = new Date(row.expiry);
-                    if (!isNaN(dt.getTime())) rec.expiry_date = dt.toISOString();
-                }
-                if (row.nas) {
-                    const matchedId = routerNameMap.get(String(row.nas).trim().toLowerCase());
-                    if (matchedId) rec.router_id = matchedId;
-                }
-                return rec;
-            });
-
-            if (rowsToInsert.length === 0) {
+            if (body.subscribers.length === 0) {
                 return NextResponse.json({ error: "No valid rows found in CSV." }, { status: 400 });
             }
 
-            let { data, error } = await supabase.from("profiles").insert(rowsToInsert).select();
-            if (error && (error.code === "PGRST204" || error.message?.includes("column"))) {
-                const stripped = rowsToInsert.map((r: any) => ({
-                    full_name: r.full_name,
-                    phone: r.phone,
-                    plan: r.plan,
-                    status: r.status,
-                    ...(r.email ? { email: r.email } : {}),
-                    ...(r.username ? { username: r.username } : {}),
-                    ...(r.isp_id ? { isp_id: r.isp_id } : {}),
-                    ...(r.address ? { address: r.address } : {}),
-                    ...(r.id_number ? { id_number: r.id_number } : {}),
-                }));
-                const fb = await supabase.from("profiles").insert(stripped).select();
-                data = fb.data;
-                error = fb.error;
+            const importedSubs: any[] = [];
+            const rowErrors: string[] = [];
+
+            // Process 5 concurrent subscribers per slice so batches stay well under serverless limits
+            const CONCURRENCY = 5;
+            for (let i = 0; i < body.subscribers.length; i += CONCURRENCY) {
+                const slice = body.subscribers.slice(i, i + CONCURRENCY);
+                const results = await Promise.all(
+                    slice.map((row: any) => provisionSubscriberProfile(supabase, row, ctx))
+                );
+                for (const r of results) {
+                    if (r.subscriber) importedSubs.push(r.subscriber);
+                    else if (r.error) rowErrors.push(r.error);
+                }
             }
-            if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+            if (importedSubs.length === 0 && rowErrors.length > 0) {
+                return NextResponse.json({ error: rowErrors[0] }, { status: 500 });
+            }
+
             return NextResponse.json({
                 success: true,
-                imported: (data || []).length,
-                message: `Successfully imported ${(data || []).length} subscriber(s).`,
-                subscribers: data || [],
+                imported: importedSubs.length,
+                failed: rowErrors.length,
+                message: `Successfully imported ${importedSubs.length} subscriber(s)${rowErrors.length ? ` (${rowErrors.length} skipped)` : ""}.`,
+                subscribers: importedSubs,
             });
         }
 
-        const {
-            full_name,
-            email,
-            phone,
-            plan,
-            status,
-            username,
-            address,
-            id_number,
-            isp_id,
-            connection_type,
-            pppoe_password,
-            router_id,
-            expiry_date,
-            mac_address,
-            ip_address,
-        } = body;
-
-        if (!full_name || !phone) {
+        // Single Subscriber Creation
+        if (!body.full_name || !body.phone) {
             return NextResponse.json(
                 { error: "Full name and phone number are required." },
                 { status: 400 }
             );
         }
 
-        // Build the subscriber record
-        const newSubscriber: Record<string, any> = {
-            full_name,
-            phone,
-            plan: plan || "Basic",
-            status: status || "Active",
-            role: "subscriber",
-        };
-
-        // Optional fields
-        if (email) newSubscriber.email = email;
-        if (username) newSubscriber.username = username;
-        if (address) newSubscriber.address = address;
-        if (id_number) newSubscriber.id_number = id_number;
-        if (isp_id) newSubscriber.isp_id = isp_id;
-        if (connection_type) newSubscriber.connection_type = connection_type;
-        if (pppoe_password) newSubscriber.pppoe_password = pppoe_password;
-        if (router_id) newSubscriber.router_id = Number(router_id);
-        if (expiry_date) newSubscriber.expiry_date = expiry_date;
-        if (mac_address) newSubscriber.mac_address = mac_address;
-        if (ip_address) newSubscriber.ip_address = ip_address;
-
-        let { data, error } = await supabase
-            .from("profiles")
-            .insert([newSubscriber])
-            .select();
-
-        // Graceful fallback if optional columns (connection_type, pppoe_password, router_id, etc.) aren't in profiles yet
-        if (error && (error.code === "PGRST204" || error.message?.includes("column"))) {
-            const coreSubscriber: Record<string, any> = {
-                full_name,
-                phone,
-                plan: plan || "Basic",
-                status: status || "Active",
-            };
-            if (email) coreSubscriber.email = email;
-            if (username) coreSubscriber.username = username;
-            if (address) coreSubscriber.address = address;
-            if (id_number) coreSubscriber.id_number = id_number;
-            if (isp_id) coreSubscriber.isp_id = isp_id;
-            const fb = await supabase.from("profiles").insert([coreSubscriber]).select();
-            data = fb.data;
-            error = fb.error;
-        }
-
-        if (error) {
-            console.error("Failed to insert subscriber:", error);
-            return NextResponse.json({ error: error.message }, { status: 500 });
+        const singleResult = await provisionSubscriberProfile(supabase, body, ctx);
+        if (singleResult.error || !singleResult.subscriber) {
+            return NextResponse.json(
+                { error: singleResult.error || "Failed to create subscriber." },
+                { status: 500 }
+            );
         }
 
         return NextResponse.json({
             success: true,
             message: "Subscriber created successfully.",
-            subscriber: data?.[0] || null,
+            subscriber: singleResult.subscriber,
         });
     } catch (err: any) {
         console.error("Unhandled error creating subscriber:", err);
@@ -546,7 +767,6 @@ export async function PUT(request: Request) {
                 .eq("id", voucherId)
                 .select();
 
-            // Fallback if DB has a CHECK constraint on hotspot_vouchers.status (e.g. only active/used/expired)
             if (error && vUpdates.status && (vUpdates.status === "paused" || vUpdates.status === "blocked")) {
                 const fallbackUpdates: Record<string, any> = {
                     ...vUpdates,
@@ -575,21 +795,40 @@ export async function PUT(request: Request) {
         }
 
         // 3. PPPoE / Profile subscriber
-        const updates: Record<string, any> = {};
+        const safeUser = username !== undefined && String(username).trim().length >= 3 ? String(username).trim() : undefined;
+        const updates: Record<string, any> = {
+            updated_at: new Date().toISOString(),
+        };
         if (full_name !== undefined) updates.full_name = full_name;
         if (phone !== undefined) updates.phone = phone;
         if (plan !== undefined) updates.plan = plan;
         if (status !== undefined) updates.status = status;
-        if (email !== undefined) updates.email = email;
-        if (username !== undefined) updates.username = username;
+        if (email !== undefined) updates.email = isRealEmail(email) || null;
+        if (safeUser !== undefined) updates.username = safeUser;
         if (address !== undefined) updates.address = address;
         if (id_number !== undefined) updates.id_number = id_number;
-        if (expiry_date !== undefined) updates.expiry_date = expiry_date;
+        if (expiry_date !== undefined) updates.expiry_date = parseSafeDate(expiry_date);
         if (router_id !== undefined && router_id !== "") updates.router_id = Number(router_id);
         if (mac_address !== undefined) updates.mac_address = mac_address;
         if (ip_address !== undefined) updates.ip_address = ip_address;
         if (pppoe_password !== undefined && pppoe_password !== "") updates.pppoe_password = pppoe_password;
         if (connection_type !== undefined) updates.connection_type = connection_type;
+
+        // Also sync extended fields in auth.users.user_metadata cleanly
+        const { data: authData } = await supabase.auth.admin.getUserById(id).catch(() => ({ data: { user: null } }));
+        if (authData?.user) {
+            const existingMeta = authData.user.user_metadata || {};
+            const mergedMeta: Record<string, any> = { ...existingMeta };
+            if (full_name !== undefined) mergedMeta.full_name = full_name;
+            if (id_number !== undefined) mergedMeta.account_number = id_number;
+            if (expiry_date !== undefined) mergedMeta.expiry_date = parseSafeDate(expiry_date);
+            if (router_id !== undefined && router_id !== "") mergedMeta.router_id = Number(router_id);
+            if (mac_address !== undefined) mergedMeta.mac_address = mac_address;
+            if (ip_address !== undefined) mergedMeta.ip_address = ip_address;
+            if (pppoe_password !== undefined && pppoe_password !== "") mergedMeta.pppoe_password = pppoe_password;
+            if (connection_type !== undefined) mergedMeta.connection_type = connection_type;
+            await supabase.auth.admin.updateUserById(id, { user_metadata: mergedMeta }).catch(() => {});
+        }
 
         let { data, error } = await supabase
             .from("profiles")
@@ -598,15 +837,16 @@ export async function PUT(request: Request) {
             .select();
 
         if (error && (error.code === "PGRST204" || error.message?.includes("column"))) {
-            const coreUpdates: Record<string, any> = {};
+            const coreUpdates: Record<string, any> = {
+                updated_at: new Date().toISOString(),
+            };
             if (full_name !== undefined) coreUpdates.full_name = full_name;
             if (phone !== undefined) coreUpdates.phone = phone;
             if (plan !== undefined) coreUpdates.plan = plan;
             if (status !== undefined) coreUpdates.status = status;
-            if (email !== undefined) coreUpdates.email = email;
-            if (username !== undefined) coreUpdates.username = username;
+            if (email !== undefined) coreUpdates.email = isRealEmail(email) || null;
+            if (safeUser !== undefined) coreUpdates.username = safeUser;
             if (address !== undefined) coreUpdates.address = address;
-            if (id_number !== undefined) coreUpdates.id_number = id_number;
             const fb = await supabase.from("profiles").update(coreUpdates).eq("id", id).select();
             data = fb.data;
             error = fb.error;
@@ -666,7 +906,7 @@ export async function DELETE(request: Request) {
             });
         }
 
-        // 2. Try deleting from profiles
+        // 2. Try deleting from profiles (+ auth user)
         const { data: profileDeleted, error: profileErr } = await supabase
             .from("profiles")
             .delete()
@@ -679,6 +919,7 @@ export async function DELETE(request: Request) {
         }
 
         if (profileDeleted && profileDeleted.length > 0) {
+            await supabase.auth.admin.deleteUser(idParam).catch(() => {});
             return NextResponse.json({
                 success: true,
                 message: "Subscriber deleted permanently.",
@@ -687,7 +928,6 @@ export async function DELETE(request: Request) {
         }
 
         // 3. Otherwise delete from isp_tenants (Super Admin ISP deletion)
-        // Clean up dependent records if any foreign keys exist
         await supabase.from("isp_invoices").delete().eq("isp_id", idParam);
         await supabase.from("saas_payments").delete().eq("isp_id", idParam);
 

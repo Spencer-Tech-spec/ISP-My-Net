@@ -127,6 +127,8 @@ export default function SubscribersPage() {
     const [showCsvModal, setShowCsvModal] = useState(false);
     const [csvRows, setCsvRows] = useState<any[]>([]);
     const [csvImporting, setCsvImporting] = useState(false);
+    const [csvProgress, setCsvProgress] = useState<{ done: number; total: number } | null>(null);
+    const [csvError, setCsvError] = useState<string | null>(null);
     const [showCompensateModal, setShowCompensateModal] = useState(false);
     const [compDays, setCompDays] = useState(1);
     const [compensating, setCompensating] = useState(false);
@@ -144,46 +146,105 @@ export default function SubscribersPage() {
         document.body.removeChild(link);
     };
 
+    const parseCsvLine = (line: string): string[] => {
+        const result: string[] = [];
+        let cur = "";
+        let inQuotes = false;
+        for (let i = 0; i < line.length; i++) {
+            const ch = line[i];
+            if (ch === '"') {
+                if (inQuotes && line[i + 1] === '"') {
+                    cur += '"';
+                    i++;
+                } else {
+                    inQuotes = !inQuotes;
+                }
+            } else if (ch === "," && !inQuotes) {
+                result.push(cur.trim());
+                cur = "";
+            } else {
+                cur += ch;
+            }
+        }
+        result.push(cur.trim());
+        return result;
+    };
+
     const handleCsvFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         if (!file) return;
-        const text = await file.text();
+        setCsvError(null);
+        const rawText = await file.text();
+        const text = rawText.replace(/^\uFEFF/, "");
         const lines = text.split(/\r?\n/).filter((l) => l.trim());
         if (lines.length < 2) {
-            alert("CSV needs a header row and at least one subscriber row.");
+            setCsvError("CSV needs a header row and at least one subscriber row.");
             return;
         }
-        const headers = lines[0].split(",").map((h) => h.trim().toLowerCase());
+        const headers = parseCsvLine(lines[0]).map((h) => h.replace(/^\uFEFF/, "").trim().toLowerCase());
         const parsed = lines.slice(1).map((line) => {
-            const cols = line.split(",").map((c) => c.trim().replace(/^"|"$/g, ""));
+            const cols = parseCsvLine(line);
             const obj: Record<string, string> = {};
             headers.forEach((h, idx) => {
-                obj[h] = cols[idx] || "";
+                if (h) obj[h] = (cols[idx] || "").trim();
             });
+            // Normalize flexible header aliases cleanly
+            if (!obj.name && obj.username) obj.name = obj.username;
+            if (!obj.phone && (obj.mobile || obj.phone_number)) obj.phone = obj.mobile || obj.phone_number;
+            if (!obj.package && obj.plan) obj.package = obj.plan;
+            if (!obj.nas && obj.router) obj.nas = obj.router;
+            if (!obj.expiry && obj.expiry_date) obj.expiry = obj.expiry_date;
+            if (!obj.password && obj.pppoe_password) obj.password = obj.pppoe_password;
             return obj;
         });
         setCsvRows(parsed);
     };
 
+    const resolveTenant = useCallback(async () => {
+        const supabase = createClient();
+        const { isSuperAdmin: superAdminFlag, ispId } = await getClientTenantContext(supabase);
+        const storedIspId = typeof window !== "undefined" ? localStorage.getItem("impersonate_isp_id") : null;
+        return {
+            isSuperAdmin: superAdminFlag && !storedIspId,
+            ispId: storedIspId || ispId || null,
+        };
+    }, []);
+
     const handleImportCsv = async () => {
         if (csvRows.length === 0) return;
         setCsvImporting(true);
+        setCsvError(null);
+        setCsvProgress({ done: 0, total: csvRows.length });
         try {
-            const supabase = createClient();
-            const { ispId } = await getClientTenantContext(supabase);
-            const res = await fetch("/api/subscribers", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ isp_id: ispId || undefined, subscribers: csvRows }),
-            });
-            const json = await res.json();
-            if (!res.ok) throw new Error(json.error || "CSV import failed");
+            const { ispId: targetIspId } = await resolveTenant();
+
+            const CHUNK_SIZE = 15;
+            let importedTotal = 0;
+            let failedTotal = 0;
+
+            for (let i = 0; i < csvRows.length; i += CHUNK_SIZE) {
+                const chunk = csvRows.slice(i, i + CHUNK_SIZE);
+                const res = await fetch("/api/subscribers", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ isp_id: targetIspId || undefined, subscribers: chunk }),
+                });
+                const json = await res.json();
+                if (!res.ok) throw new Error(json.error || "CSV import failed");
+                importedTotal += Number(json.imported ?? chunk.length);
+                failedTotal += Number(json.failed ?? 0);
+                setCsvProgress({ done: Math.min(i + chunk.length, csvRows.length), total: csvRows.length });
+            }
+
             setShowCsvModal(false);
             setCsvRows([]);
-            setSuccessMsg(json.message || `Imported ${csvRows.length} subscriber(s).`);
+            setCsvProgress(null);
+            setSuccessMsg(
+                `Imported ${importedTotal} subscriber(s)${failedTotal ? ` (${failedTotal} skipped)` : ""}.`
+            );
             await fetchUsers();
         } catch (err: any) {
-            alert(err.message || "Failed to import CSV");
+            setCsvError(err.message || "Failed to import CSV");
         } finally {
             setCsvImporting(false);
         }
@@ -193,8 +254,7 @@ export default function SubscribersPage() {
         e.preventDefault();
         setCompensating(true);
         try {
-            const supabase = createClient();
-            const { ispId } = await getClientTenantContext(supabase);
+            const { ispId } = await resolveTenant();
             const res = await fetch("/api/subscribers", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
@@ -217,13 +277,12 @@ export default function SubscribersPage() {
         setLoading(true);
         setErrorMsg(null);
         try {
-            const supabase = createClient();
-            const { isSuperAdmin: superAdminFlag, ispId } = await getClientTenantContext(supabase);
-            setIsSuperAdmin(superAdminFlag);
+            const { isSuperAdmin: superAdminMode, ispId: targetIspId } = await resolveTenant();
+            setIsSuperAdmin(superAdminMode);
 
-            const queryUrl = superAdminFlag
+            const queryUrl = superAdminMode
                 ? "/api/subscribers?mode=superadmin"
-                : `/api/subscribers?isp_id=${encodeURIComponent(ispId || "")}`;
+                : `/api/subscribers?isp_id=${encodeURIComponent(targetIspId || "")}`;
 
             const res = await fetch(queryUrl);
             const json = await res.json();
@@ -241,7 +300,7 @@ export default function SubscribersPage() {
         } finally {
             setLoading(false);
         }
-    }, []);
+    }, [resolveTenant]);
 
     useEffect(() => {
         fetchUsers();
@@ -271,8 +330,7 @@ export default function SubscribersPage() {
 
         setIsAdding(true);
         try {
-            const supabase = createClient();
-            const { ispId } = await getClientTenantContext(supabase);
+            const { ispId } = await resolveTenant();
             const res = await fetch("/api/subscribers", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
@@ -1058,16 +1116,29 @@ export default function SubscribersPage() {
                                             <tbody className="divide-y divide-slate-100">
                                                 {csvRows.slice(0, 10).map((r, i) => (
                                                     <tr key={i}>
-                                                        <td className="px-3 py-1.5 font-bold">{r.name || `${r.first_name || ""} ${r.last_name || ""}`}</td>
-                                                        <td className="px-3 py-1.5">{r.phone}</td>
+                                                        <td className="px-3 py-1.5 font-bold">
+                                                            {r.name ||
+                                                                r.username ||
+                                                                [r.first_name, r.last_name].filter(Boolean).join(" ") ||
+                                                                r.full_name ||
+                                                                r.phone ||
+                                                                "Subscriber"}
+                                                        </td>
+                                                        <td className="px-3 py-1.5">{r.phone || "—"}</td>
                                                         <td className="px-3 py-1.5 uppercase">{r.type || "PPPOE"}</td>
-                                                        <td className="px-3 py-1.5">{r.package}</td>
+                                                        <td className="px-3 py-1.5">{r.package || "—"}</td>
                                                         <td className="px-3 py-1.5">{r.nas || "—"}</td>
                                                     </tr>
                                                 ))}
                                             </tbody>
                                         </table>
                                     </div>
+                                </div>
+                            )}
+
+                            {csvError && (
+                                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-semibold text-xs">
+                                    {csvError}
                                 </div>
                             )}
 
@@ -1082,7 +1153,9 @@ export default function SubscribersPage() {
                                     className="px-5 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-bold flex items-center gap-2 disabled:opacity-50"
                                 >
                                     {csvImporting && <Loader2 size={14} className="animate-spin" />}
-                                    Import {csvRows.length > 0 ? `${csvRows.length} Subscriber(s)` : ""}
+                                    {csvImporting && csvProgress
+                                        ? `Importing ${csvProgress.done} / ${csvProgress.total}...`
+                                        : `Import ${csvRows.length > 0 ? `${csvRows.length} Subscriber(s)` : ""}`}
                                 </button>
                             </div>
                         </div>
