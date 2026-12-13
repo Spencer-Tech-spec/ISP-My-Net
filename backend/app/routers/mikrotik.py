@@ -307,8 +307,11 @@ async def generate_router_script(router_id: int):
 :local loginHtml "<!DOCTYPE html><html><head><meta charset=\\"utf-8\\"><meta name=\\"viewport\\" content=\\"width=device-width,initial-scale=1\\"><meta http-equiv=\\"refresh\\" content=\\"0; url=$pUrl\\"><title>WiFi Portal</title></head><body style=\\"font-family:sans-serif;text-align:center;padding:40px;background:#0f172a;color:#fff\\"><h3>Opening {router_name} WiFi Portal...</h3><p><a href=\\"$pUrl\\" style=\\"display:inline-block;padding:12px 24px;background:#2563eb;color:#fff;border-radius:10px;text-decoration:none;font-weight:bold\\">Tap here to Buy WiFi Package</a></p><script>window.location.replace(\\"$pUrl\\");</script></body></html>"
 :local updated 0
 :foreach f in=[/file find name~"login\\\\.html\\$"] do={{
-    /file set $f contents=$loginHtml
-    :set updated ($updated + 1)
+    :local fn [/file get $f name]
+    :if (($fn = "login.html") || ($fn ~ "/login\\\\.html\\$")) do={{
+        /file set $f contents=$loginHtml
+        :set updated ($updated + 1)
+    }}
 }}
 :if ($updated = 0) do={{
     :local hdir "hotspot"
@@ -344,16 +347,11 @@ async def generate_router_script(router_id: int):
 
 # 5. Ensure Hotspot User Profile & Gateway Auto-Login User exist
 /ip hotspot user profile
-:if ([:len [find name="default-billing"]] = 0) do={{
-    /ip hotspot user profile add name="default-billing" shared-users=unlimited keepalive-timeout=5m status-autorefresh=1m transparent-proxy=no
-}} else={{
-    /ip hotspot user profile set [find name="default-billing"] shared-users=unlimited
-}}
+:do {{ :if ([:len [find name="default-billing"]] = 0) do={{ add name="default-billing" shared-users=unlimited keepalive-timeout=5m status-autorefresh=1m transparent-proxy=no }} else={{ set [find name="default-billing"] shared-users=unlimited }} }} on-error={{}}
 /ip hotspot user
-:if ([:len [find name="mynet"]] = 0) do={{
-    /ip hotspot user add name="mynet" password="mynet123" profile="default-billing" comment="MyNet Auto-Login Gateway"
-}}
+:do {{ :if ([:len [find name="mynet"]] = 0) do={{ add name="mynet" password="mynet123" profile="default-billing" comment="MyNet Gateway" }} }} on-error={{}}
 
+:if ([:len [/ip hotspot find disabled=no]] = 0) do={{ :put "WARNING: No active Hotspot server exists on this router! Run Hotspot Setup first." }}
 :put "MyNet Hotspot configuration applied for {router_name}! Hotspot Portal Link: {portal_url}"
 """
 
