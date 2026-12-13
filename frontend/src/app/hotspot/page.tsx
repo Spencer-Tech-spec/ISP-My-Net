@@ -24,10 +24,11 @@ import { createClient } from "@/lib/supabase";
 
 function HotspotPortalContent() {
     const searchParams = useSearchParams();
-    const routerId = searchParams.get("router");
+    const routerId = searchParams.get("router") || searchParams.get("router_id");
     const ispIdParam = searchParams.get("isp_id");
     const routerName = searchParams.get("hs-name") || searchParams.get("identity") || null;
-    const mikrotikLoginUrl = searchParams.get("link-login") || "http://10.5.50.1/login";
+    const rawLinkLogin = searchParams.get("link-login") || "";
+    const mikrotikLoginUrl = /^https?:\/\//i.test(rawLinkLogin) ? rawLinkLogin : "http://10.5.50.1/login";
 
     const [activeTab, setActiveTab] = useState<"buy" | "login" | "recover">("buy");
     const [packages, setPackages] = useState<any[]>([]);
@@ -62,8 +63,16 @@ function HotspotPortalContent() {
             : process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8000";
 
     const getMikrotikAuthUrl = (dstUrl = "https://www.google.com") => {
-        const sep = mikrotikLoginUrl.includes("?") ? "&" : "?";
-        return `${mikrotikLoginUrl}${sep}username=mynet&password=mynet123&dst=${encodeURIComponent(dstUrl)}`;
+        try {
+            const parsed = new URL(mikrotikLoginUrl);
+            parsed.searchParams.set("username", "mynet");
+            parsed.searchParams.set("password", "mynet123");
+            parsed.searchParams.set("dst", dstUrl);
+            return parsed.toString();
+        } catch {
+            const sep = mikrotikLoginUrl.includes("?") ? "&" : "?";
+            return `${mikrotikLoginUrl}${sep}username=mynet&password=mynet123&dst=${encodeURIComponent(dstUrl)}`;
+        }
     };
 
     const triggerConnectedPopup = (details: {

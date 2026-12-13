@@ -38,6 +38,7 @@ import {
 import Link from "next/link";
 import { createClient } from "@/lib/supabase";
 import { getClientTenantContext } from "@/utils/tenant";
+import { buildMikrotikHotspotScript, getCanonicalPortalUrl } from "@/utils/mikrotikScript";
 
 export default function NetworkPage() {
     const [activeTab, setActiveTab] = useState<"routers" | "packages" | "vouchers" | "subscribers">("routers");
@@ -305,9 +306,8 @@ export default function NetworkPage() {
     }, []);
 
     const getPortalUrl = (routerId?: number) => {
-        if (typeof window === "undefined") return "";
-        const origin = window.location.origin;
-        return routerId ? `${origin}/hotspot?router=${routerId}` : `${origin}/hotspot`;
+        if (typeof window === "undefined") return getCanonicalPortalUrl(routerId);
+        return getCanonicalPortalUrl(routerId, window.location.origin);
     };
 
     const handleCopy = async (text: string, key: string) => {
@@ -2511,34 +2511,11 @@ export default function NetworkPage() {
 
             {/* MODAL 4: ROUTEROS CONFIGURATION SCRIPT */}
             {showScriptModal && (() => {
-                const routerScript = `# ============================================================
-# MY NET BILLING - MIKROTIK HOTSPOT CONFIGURATION
-# Router: ${showScriptModal.name} (ID: ${showScriptModal.id})
-# ============================================================
-
-# 1. Set WiFi SSID to Router Name & Ensure wlan1 is Not Bridged
-/interface wireless set [find default-name=wlan1] mode=ap-bridge ssid="${showScriptModal.name}" security-profile=default disabled=no
-/interface bridge port remove [find interface=wlan1]
-
-# 2. Enable DNS & Point Hotspot DHCP Network to Router IP (10.5.50.1)
-/ip dns set allow-remote-requests=yes
-/ip dhcp-server network set [find address="10.5.50.0/24"] dns-server=10.5.50.1
-
-# 3. Configure Hotspot Server Profile (IP redirect avoids Android DNS errors)
-/ip hotspot profile set [find] dns-name="" login-by=http-chap,http-pap,cookie use-radius=no
-
-# 3. Allow Walled Garden Access for Cloud Portal, Backend, Supabase & PayHero
-/ip hotspot walled-garden
-add dst-host="ispmynet.site" action=allow comment="Allow MyNet Domain"
-add dst-host="*.ispmynet.site" action=allow comment="Allow MyNet Subdomains"
-add dst-host="*.vercel.app" action=allow comment="Allow Vercel Portal"
-add dst-host="*.onrender.com" action=allow comment="Allow Render Backend"
-add dst-host="*.supabase.co" action=allow comment="Allow Supabase Cloud"
-add dst-host="*.payhero.co.ke" action=allow comment="Allow PayHero Gateway"
-add dst-host="*.safaricom.co.ke" action=allow comment="Allow Safaricom M-Pesa"
-add dst-host="*mynet*" action=allow comment="Allow Billing Portal"
-
-:put "MyNet Hotspot configuration applied for ${showScriptModal.name}!"`;
+                const routerScript = buildMikrotikHotspotScript(
+                    showScriptModal.id,
+                    showScriptModal.name,
+                    getPortalUrl(showScriptModal.id)
+                );
                 return (
                 <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
                     <div className="bg-slate-900 text-slate-100 rounded-3xl shadow-2xl w-full max-w-2xl overflow-hidden animate-in zoom-in-95 duration-200 border border-slate-800">

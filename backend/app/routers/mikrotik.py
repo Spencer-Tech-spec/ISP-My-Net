@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 from typing import Optional, List
+from urllib.parse import quote
 import socket
 import secrets
 import string
@@ -252,51 +253,94 @@ async def generate_router_script(router_id: int):
         except Exception as e:
             print(f"Error fetching router: {e}")
 
-    router_name = router_data.get("name", f"Router-{router_id}") if router_data else f"Router-{router_id}"
-    frontend_url = os.getenv("FRONTEND_URL", "https://www.ispmynet.site").rstrip("/")
+    raw_router_name = router_data.get("name", f"Router-{router_id}") if router_data else f"Router-{router_id}"
+    router_name = str(raw_router_name).replace('"', '').strip() or f"Router-{router_id}"
+    encoded_router_name = quote(router_name, safe="")
+
+    raw_env_url = (os.getenv("PUBLIC_PORTAL_URL") or os.getenv("FRONTEND_URL") or "").strip().rstrip("/")
+    if not raw_env_url or "vercel.app" in raw_env_url or "your-app" in raw_env_url or "localhost" in raw_env_url:
+        frontend_url = "https://www.ispmynet.site"
+    elif "ispmynet.site" in raw_env_url:
+        frontend_url = "https://www.ispmynet.site"
+    else:
+        frontend_url = raw_env_url
+
     raw_portal_url = router_data.get("portal_link") if router_data else None
-    if not raw_portal_url or "localhost" in raw_portal_url:
+    if not raw_portal_url or "localhost" in raw_portal_url or "vercel.app" in raw_portal_url or "your-app" in raw_portal_url:
         portal_url = f"{frontend_url}/hotspot?router={router_id}"
     else:
-        portal_url = raw_portal_url
+        portal_url = raw_portal_url.replace("https://ispmynet.site", "https://www.ispmynet.site")
+
+    redirect_target = f"{portal_url}&hs-name={encoded_router_name}&link-login=\\$(link-login-esc)&mac=\\$(mac-esc)"
 
     script = f"""# ============================================================
 # MY NET BILLING - MIKROTIK HOTSPOT CONFIGURATION SCRIPT
 # Router: {router_name} (ID: {router_id})
+# Portal: {portal_url}
 # ============================================================
 
-# 1. Set WiFi SSID to Router Name & Ensure wlan1 is Not Bridged
-/interface wireless set [find default-name=wlan1] mode=ap-bridge ssid="{router_name}" security-profile=default disabled=no
-/interface bridge port remove [find interface=wlan1]
+# 1. Keep wlan1 attached if Hotspot runs on a Bridge & update SSID safely
+:do {{
+    :local hsIds [/ip hotspot find disabled=no]
+    :if ([:len $hsIds] > 0) do={{
+        :local hsIface [/ip hotspot get [:pick $hsIds 0] interface]
+        :if (([:len [/interface bridge find name=$hsIface]] > 0) && ([:len [/interface wireless find default-name=wlan1]] > 0) && ([:len [/interface bridge port find interface="wlan1"]] = 0)) do={{
+            /interface bridge port add bridge=$hsIface interface=wlan1
+        }}
+    }}
+}} on-error={{}}
+:do {{
+    :if ([:len [/interface wireless find default-name=wlan1]] > 0) do={{
+        /interface wireless set [find default-name=wlan1] mode=ap-bridge ssid="{router_name}" disabled=no
+    }}
+}} on-error={{}}
 
-# 2. Enable DNS & Point Hotspot DHCP Network to Router IP (10.5.50.1)
-/ip dns set allow-remote-requests=yes
-/ip dhcp-server network set [find address="10.5.50.0/24"] dns-server=10.5.50.1
+# 2. Enable DNS & ensure Hotspot DHCP network resolves through the router
+:do {{ /ip dns set allow-remote-requests=yes }} on-error={{}}
+:do {{ /ip dhcp-server network set [find address="10.5.50.0/24"] dns-server=10.5.50.1 }} on-error={{}}
 
-# 3. Configure Hotspot Server Profile & Update login.html to redirect to Cloud Portal
-/ip hotspot profile set [find] dns-name="" login-by=http-chap,http-pap,cookie use-radius=no
+# 3. Configure Hotspot Server Profile & Ensure login.html exists
+:do {{ /ip hotspot profile set [find] dns-name="" login-by=http-chap,http-pap,cookie use-radius=no }} on-error={{}}
+:do {{
+    :if (([:len [/file find name="hotspot/login.html"]] = 0) && ([:len [/file find name="flash/hotspot/login.html"]] = 0)) do={{
+        /ip hotspot reset-html [find]
+    }}
+}} on-error={{}}
+
+# 4. Update Captive Portal login.html redirect to Landing Page
 {{
-:local loginHtml "<html><head><meta http-equiv=\\"refresh\\" content=\\"0; url={portal_url}&hs-name={router_name}&link-login=\\$(link-login-esc)&mac=\\$(mac-esc)\\"></head><body>Redirecting to WiFi Portal...</body></html>"
+:local pUrl "{redirect_target}"
+:local loginHtml "<!DOCTYPE html><html><head><meta charset=\\"utf-8\\"><meta name=\\"viewport\\" content=\\"width=device-width,initial-scale=1\\"><meta http-equiv=\\"refresh\\" content=\\"0; url=$pUrl\\"><title>WiFi Portal</title></head><body style=\\"font-family:sans-serif;text-align:center;padding:40px;background:#0f172a;color:#fff\\"><h3>Opening {router_name} WiFi Portal...</h3><p><a href=\\"$pUrl\\" style=\\"display:inline-block;padding:12px 24px;background:#2563eb;color:#fff;border-radius:10px;text-decoration:none;font-weight:bold\\">Tap here to Buy WiFi Package</a></p><script>window.location.replace(\\"$pUrl\\");</script></body></html>"
 :if ([:len [/file find name="hotspot/login.html"]] > 0) do={{ /file set [find name="hotspot/login.html"] contents=$loginHtml }}
 :if ([:len [/file find name="flash/hotspot/login.html"]] > 0) do={{ /file set [find name="flash/hotspot/login.html"] contents=$loginHtml }}
 }}
 
-# 4. Allow Walled Garden Access for Cloud Portal, Backend, Supabase & PayHero
+# 5. Allow Walled Garden Access (Host + IP rules so HTTPS landing page loads pre-payment)
 /ip hotspot walled-garden
-add dst-host="ispmynet.site" action=allow comment="Allow MyNet Domain"
-add dst-host="*.ispmynet.site" action=allow comment="Allow MyNet Subdomains"
-add dst-host="*.vercel.app" action=allow comment="Allow Vercel Portal"
-add dst-host="*.onrender.com" action=allow comment="Allow Render Backend"
-add dst-host="*.supabase.co" action=allow comment="Allow Supabase Cloud"
-add dst-host="*.payhero.co.ke" action=allow comment="Allow PayHero Gateway"
-add dst-host="*.safaricom.co.ke" action=allow comment="Allow Safaricom M-Pesa"
-add dst-host="*mynet*" action=allow comment="Allow Billing Portal"
+:do {{ remove [find comment~"^(Allow |MyNet )"] }} on-error={{}}
+:do {{ add dst-host="www.ispmynet.site" action=allow comment="MyNet Portal WWW" }} on-error={{}}
+:do {{ add dst-host="ispmynet.site" action=allow comment="MyNet Portal Apex" }} on-error={{}}
+:do {{ add dst-host="*.ispmynet.site" action=allow comment="MyNet Subdomains" }} on-error={{}}
+:do {{ add dst-host="*.vercel.app" action=allow comment="MyNet Vercel Portal" }} on-error={{}}
+:do {{ add dst-host="*.onrender.com" action=allow comment="MyNet Render Backend" }} on-error={{}}
+:do {{ add dst-host="*.supabase.co" action=allow comment="MyNet Supabase Cloud" }} on-error={{}}
+:do {{ add dst-host="*.payhero.co.ke" action=allow comment="MyNet PayHero Gateway" }} on-error={{}}
+:do {{ add dst-host="*.safaricom.co.ke" action=allow comment="MyNet Safaricom M-Pesa" }} on-error={{}}
+:do {{ add dst-host="*mynet*" action=allow comment="MyNet Billing Portal" }} on-error={{}}
 
-# 5. Create Hotspot User Profile with Shared Limits
+/ip hotspot walled-garden ip
+:do {{ remove [find comment~"^MyNet "] }} on-error={{}}
+:do {{ add dst-host="www.ispmynet.site" action=allow comment="MyNet Portal WWW IP" }} on-error={{}}
+:do {{ add dst-host="ispmynet.site" action=allow comment="MyNet Portal Apex IP" }} on-error={{}}
+:do {{ add dst-host="isp-my-net.onrender.com" action=allow comment="MyNet Render IP" }} on-error={{}}
+:do {{ add dst-host="asuxwdfunyfsymjhmexx.supabase.co" action=allow comment="MyNet Supabase IP" }} on-error={{}}
+
+# 6. Ensure Hotspot User Profile & Gateway Auto-Login User exist
 /ip hotspot user profile
-:if ([:len [find name="default-billing"]] = 0) do={{ add name="default-billing" keepalive-timeout=5m status-autorefresh=1m transparent-proxy=no }}
+:do {{ :if ([:len [find name="default-billing"]] = 0) do={{ add name="default-billing" shared-users=unlimited keepalive-timeout=5m status-autorefresh=1m transparent-proxy=no }} else={{ set [find name="default-billing"] shared-users=unlimited }} }} on-error={{}}
+/ip hotspot user
+:do {{ :if ([:len [find name="mynet"]] = 0) do={{ add name="mynet" password="mynet123" profile="default-billing" comment="MyNet Auto-Login Gateway" }} }} on-error={{}}
 
-# 6. Success note
 :put "MyNet Hotspot configuration applied for {router_name}! Hotspot Portal Link: {portal_url}"
 """
 

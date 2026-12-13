@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase";
 import { getClientTenantContext } from "@/utils/tenant";
+import { buildMikrotikHotspotScript, getCanonicalPortalUrl } from "@/utils/mikrotikScript";
 
 export default function LinkMikroTikWizardPage() {
     const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
@@ -51,21 +52,8 @@ export default function LinkMikroTikWizardPage() {
         return process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
     };
 
-    const buildFallbackScript = (rid: number, rname: string, pUrl: string) => `# MY NET BILLING - MIKROTIK SCRIPT (${rname} #${rid})
-/interface wireless set [find default-name=wlan1] mode=ap-bridge ssid="${rname}" disabled=no
-/ip dns set allow-remote-requests=yes
-/ip hotspot profile set [find] dns-name="" login-by=http-chap,http-pap,cookie use-radius=no
-{
-:local h "<html><head><meta http-equiv=\\"refresh\\" content=\\"0; url=${pUrl}&hs-name=${rname}&link-login=\\$(link-login-esc)&mac=\\$(mac-esc)\\"></head><body>Redirecting...</body></html>"
-:if ([:len [/file find name="hotspot/login.html"]] > 0) do={ /file set "hotspot/login.html" contents=$h }
-:if ([:len [/file find name="flash/hotspot/login.html"]] > 0) do={ /file set "flash/hotspot/login.html" contents=$h }
-}
-/ip hotspot walled-garden
-add dst-host="*.vercel.app" action=allow comment="Allow Vercel Portal"
-add dst-host="*.onrender.com" action=allow comment="Allow Render Backend"
-add dst-host="*.supabase.co" action=allow comment="Allow Supabase Cloud"
-add dst-host="*.payhero.co.ke" action=allow comment="Allow PayHero Gateway"
-add dst-host="*.safaricom.co.ke" action=allow comment="Allow Safaricom M-Pesa"`;
+    const buildFallbackScript = (rid: number, rname: string, pUrl: string) =>
+        buildMikrotikHotspotScript(rid, rname, pUrl);
 
     const handleStep1Submit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -114,16 +102,21 @@ add dst-host="*.safaricom.co.ke" action=allow comment="Allow Safaricom M-Pesa"`;
             if (error) throw error;
 
             setCreatedRouter(data);
-            const origin = typeof window !== "undefined" ? window.location.origin : "https://isp-my-net-vkvs.vercel.app";
-            const generatedPortal = `${origin}/hotspot?router=${data.id}`;
+            const currentOrigin = typeof window !== "undefined" ? window.location.origin : "https://www.ispmynet.site";
+            const generatedPortal = getCanonicalPortalUrl(data.id, currentOrigin);
             setPortalUrl(generatedPortal);
 
-            // Try fetching authoritative script from backend
+            // Try fetching authoritative script from backend, ignoring stale legacy URLs
             try {
                 const res = await fetch(`${getApiBase()}/api/mikrotik/generate-script/${data.id}`);
                 if (res.ok) {
                     const j = await res.json();
-                    setScriptText(j.script || buildFallbackScript(data.id, data.name, generatedPortal));
+                    const backendScript: string = j.script || "";
+                    const isFreshScript =
+                        backendScript.includes("www.ispmynet.site") &&
+                        backendScript.includes("walled-garden ip") &&
+                        !/isp-my-net-vkvs\.vercel\.app/i.test(backendScript);
+                    setScriptText(isFreshScript ? backendScript : buildFallbackScript(data.id, data.name, generatedPortal));
                 } else {
                     setScriptText(buildFallbackScript(data.id, data.name, generatedPortal));
                 }
