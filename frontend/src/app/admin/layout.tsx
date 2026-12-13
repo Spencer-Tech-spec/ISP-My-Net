@@ -166,7 +166,27 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                     }
                 }
 
-                if (!adminEmails.includes(user.email || '') && user.user_metadata?.role !== 'admin' && user.user_metadata?.role !== 'isp_owner') {
+                const allowedAdminRoles = new Set(['admin', 'isp_owner', 'owner', 'super_admin']);
+                const metaRole = String(user.user_metadata?.role || '').toLowerCase();
+                const isSuperAdmin = adminEmails.includes((user.email || '').toLowerCase());
+                let isAuthorized = isSuperAdmin || allowedAdminRoles.has(metaRole);
+                let resolvedRole = metaRole;
+
+                if (!isAuthorized && user.id) {
+                    try {
+                        const [{ data: profileRow }, { data: ownedTenant }] = await Promise.all([
+                            supabase.from('profiles').select('role').eq('id', user.id).maybeSingle(),
+                            supabase.from('isp_tenants').select('id').eq('owner_id', user.id).maybeSingle(),
+                        ]);
+                        const profRole = String(profileRow?.role || '').toLowerCase();
+                        if (allowedAdminRoles.has(profRole) || Boolean(ownedTenant?.id)) {
+                            isAuthorized = true;
+                            resolvedRole = profRole || (ownedTenant?.id ? 'isp_owner' : resolvedRole);
+                        }
+                    } catch (_) { }
+                }
+
+                if (!isAuthorized) {
                     router.push("/login?error=Unauthorized");
                     return;
                 }
@@ -177,8 +197,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                 setUserEmail(user.email || "");
                 const initials = fullName.split(' ').filter(Boolean).map((n: string) => n[0]).join('').substring(0, 2).toUpperCase() || "IA";
                 setUserInitials(initials);
-                const isSuperAdmin = adminEmails.includes(user.email || '');
-                setUserRole(isSuperAdmin ? "Super Administrator" : (user.user_metadata?.role === 'isp_owner' ? "ISP Owner" : "Administrator"));
+                setUserRole(isSuperAdmin ? "Super Administrator" : ((resolvedRole === 'isp_owner' || resolvedRole === 'owner') ? "ISP Owner" : "Administrator"));
 
                 // Sync auth token
                 const sessionRes = await supabase.auth.getSession().catch(() => null);

@@ -17,7 +17,18 @@ function getAdminClient() {
     });
 }
 
-const ADMIN_ROLES = new Set(["owner", "admin", "super_admin", "staff", "technician", "manager", "accountant"]);
+const ADMIN_ROLES = new Set([
+    "owner",
+    "admin",
+    "super_admin",
+    "isp_owner",
+    "staff",
+    "technician",
+    "manager",
+    "accountant",
+    "employee",
+]);
+const SUPER_ADMIN_EMAILS = new Set(["muneneoscar599@gmail.com", "lordcommander334@gmail.com"]);
 
 function normalizePhoneKey(val: unknown): string {
     const digits = String(val || "").replace(/\D/g, "");
@@ -40,12 +51,36 @@ function isRealEmail(val: unknown): string {
     return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s) ? s : "";
 }
 
+async function getProtectedIdentitySets(supabase: ReturnType<typeof getAdminClient>) {
+    const protectedIds = new Set<string>();
+    const protectedEmails = new Set<string>(SUPER_ADMIN_EMAILS);
+
+    const [{ data: tenants }, { data: staffProfiles }] = await Promise.all([
+        supabase.from("isp_tenants").select("owner_id, owner_email"),
+        supabase
+            .from("profiles")
+            .select("id, email, role")
+            .in("role", Array.from(ADMIN_ROLES)),
+    ]);
+
+    for (const t of tenants || []) {
+        if (t.owner_id) protectedIds.add(String(t.owner_id));
+        if (t.owner_email) protectedEmails.add(String(t.owner_email).trim().toLowerCase());
+    }
+    for (const sp of staffProfiles || []) {
+        if (sp.id) protectedIds.add(String(sp.id));
+        if (sp.email) protectedEmails.add(String(sp.email).trim().toLowerCase());
+    }
+
+    return { protectedIds, protectedEmails };
+}
+
 async function listAllAuthUsersMeta(supabase: ReturnType<typeof getAdminClient>) {
     const metaById = new Map<string, any>();
     const idByEmail = new Map<string, string>();
     try {
         let page = 1;
-        while (page <= 5) {
+        while (page <= 20) {
             const { data, error } = await supabase.auth.admin.listUsers({ page, perPage: 1000 });
             if (error || !data?.users?.length) break;
             for (const u of data.users) {
@@ -136,7 +171,10 @@ interface ProvisionContext {
     routerNameMap: Map<string, { id: number; name: string }>;
     existingByEmail: Map<string, string>;
     existingByPhone: Map<string, string>;
+    protectedIds: Set<string>;
+    protectedEmails: Set<string>;
     authUsersByEmail: Map<string, string>;
+    authMetaById: Map<string, any>;
     authLoaded: boolean;
 }
 
@@ -192,17 +230,25 @@ async function provisionSubscriberProfile(
     };
 
     const phoneKey = normalizePhoneKey(phone);
+    // Never match, overwrite, or attach a protected admin, ISP owner, or staff account
+    const safeEmail = realEmail && !ctx.protectedEmails.has(realEmail) ? realEmail : "";
     let uid: string | null =
-        (realEmail && ctx.existingByEmail.get(realEmail)) ||
+        (safeEmail && ctx.existingByEmail.get(safeEmail)) ||
         (phoneKey && ctx.existingByPhone.get(phoneKey)) ||
         null;
+
+    if (uid && ctx.protectedIds.has(uid)) {
+        uid = null;
+    }
+
+    let allowProfileEmail = Boolean(safeEmail);
 
     if (uid) {
         await supabase.auth.admin.updateUserById(uid, { user_metadata: meta }).catch(() => {});
     } else {
         const phoneDigits = phone.replace(/\D/g, "") || "user";
         const synthEmail = `sub.${phoneDigits}.${crypto.randomBytes(4).toString("hex")}@subscriber.ispmynet.site`;
-        const authEmail = realEmail || synthEmail;
+        const authEmail = safeEmail || synthEmail;
         const authPass = pppoePassword && pppoePassword.length >= 6
             ? pppoePassword
             : `Sub#${crypto.randomBytes(6).toString("hex")}`;
@@ -216,16 +262,32 @@ async function provisionSubscriberProfile(
 
         if (createRes.error && /already|registered|exists/i.test(createRes.error.message || "")) {
             if (!ctx.authLoaded) {
-                const { idByEmail } = await listAllAuthUsersMeta(supabase);
+                const { idByEmail, metaById } = await listAllAuthUsersMeta(supabase);
                 for (const [k, v] of idByEmail.entries()) ctx.authUsersByEmail.set(k, v);
+                for (const [k, v] of metaById.entries()) ctx.authMetaById.set(k, v);
                 ctx.authLoaded = true;
             }
             const existingAuthId = ctx.authUsersByEmail.get(authEmail.toLowerCase());
-            if (existingAuthId) {
+            const existingAuthMeta = existingAuthId ? ctx.authMetaById.get(existingAuthId) || {} : {};
+            const existingAuthRole = String(existingAuthMeta.role || "").toLowerCase();
+            const isProtectedExisting = Boolean(
+                existingAuthId &&
+                    (ctx.protectedIds.has(existingAuthId) ||
+                        ctx.protectedEmails.has(authEmail.toLowerCase()) ||
+                        ADMIN_ROLES.has(existingAuthRole))
+            );
+
+            if (existingAuthId && !isProtectedExisting) {
                 uid = existingAuthId;
                 await supabase.auth.admin.updateUserById(uid, { user_metadata: meta }).catch(() => {});
-            } else if (!realEmail) {
-                // Retry once with new random email if synthetic happened to collide
+            } else {
+                // Email belongs to a protected admin/owner or synthetic email collided:
+                // isolate subscriber in a dedicated synthetic Auth account.
+                if (isProtectedExisting) {
+                    ctx.protectedEmails.add(authEmail.toLowerCase());
+                    if (existingAuthId) ctx.protectedIds.add(existingAuthId);
+                    allowProfileEmail = false;
+                }
                 const retryEmail = `sub.${phoneDigits}.${crypto.randomBytes(5).toString("hex")}@subscriber.ispmynet.site`;
                 createRes = await supabase.auth.admin.createUser({
                     email: retryEmail,
@@ -247,8 +309,12 @@ async function provisionSubscriberProfile(
         }
     }
 
-    if (realEmail && uid) ctx.existingByEmail.set(realEmail, uid);
-    if (phoneKey && uid) ctx.existingByPhone.set(phoneKey, uid);
+    if (allowProfileEmail && safeEmail && uid && !ctx.protectedIds.has(uid)) {
+        ctx.existingByEmail.set(safeEmail, uid);
+    }
+    if (phoneKey && uid && !ctx.protectedIds.has(uid)) {
+        ctx.existingByPhone.set(phoneKey, uid);
+    }
 
     const profileRow: Record<string, any> = {
         id: uid,
@@ -260,7 +326,7 @@ async function provisionSubscriberProfile(
         updated_at: new Date().toISOString(),
     };
     if (safeUsername) profileRow.username = safeUsername;
-    if (realEmail) profileRow.email = realEmail;
+    if (allowProfileEmail && safeEmail) profileRow.email = safeEmail;
     if (ctx.ispId) profileRow.isp_id = ctx.ispId;
     if (comment) profileRow.address = comment;
     if (accountNumber) profileRow.id_number = accountNumber;
@@ -499,6 +565,7 @@ export async function GET(request: Request) {
                 if (ispId && String(p.isp_id || "") !== String(ispId)) return false;
                 if (ownerId && String(p.id) === ownerId) return false;
                 if (ownerEmail && p.email && String(p.email).toLowerCase() === ownerEmail) return false;
+                if (p.email && SUPER_ADMIN_EMAILS.has(String(p.email).toLowerCase())) return false;
                 if (p.role && ADMIN_ROLES.has(String(p.role).toLowerCase())) return false;
                 return true;
             })
@@ -614,16 +681,24 @@ export async function POST(request: Request) {
             }
         }
 
-        let existingQuery = supabase.from("profiles").select("id, email, phone").limit(2000);
+        const { protectedIds, protectedEmails } = await getProtectedIdentitySets(supabase);
+
+        let existingQuery = supabase.from("profiles").select("id, email, phone, role").limit(5000);
         if (ispId) existingQuery = existingQuery.eq("isp_id", ispId);
         const { data: existingProfiles } = await existingQuery;
 
         const existingByEmail = new Map<string, string>();
         const existingByPhone = new Map<string, string>();
         for (const ep of existingProfiles || []) {
-            if (ep.email) existingByEmail.set(String(ep.email).trim().toLowerCase(), String(ep.id));
+            const epId = String(ep.id);
+            const epEmail = String(ep.email || "").trim().toLowerCase();
+            const epRole = String(ep.role || "").trim().toLowerCase();
+            if (protectedIds.has(epId) || (epEmail && protectedEmails.has(epEmail)) || (epRole && ADMIN_ROLES.has(epRole))) {
+                continue;
+            }
+            if (epEmail) existingByEmail.set(epEmail, epId);
             const pk = normalizePhoneKey(ep.phone);
-            if (pk) existingByPhone.set(pk, String(ep.id));
+            if (pk) existingByPhone.set(pk, epId);
         }
 
         const ctx: ProvisionContext = {
@@ -631,7 +706,10 @@ export async function POST(request: Request) {
             routerNameMap,
             existingByEmail,
             existingByPhone,
+            protectedIds,
+            protectedEmails,
             authUsersByEmail: new Map<string, string>(),
+            authMetaById: new Map<string, any>(),
             authLoaded: false,
         };
 
@@ -796,7 +874,32 @@ export async function PUT(request: Request) {
         }
 
         // 3. PPPoE / Profile subscriber
+        // Guard against modifying protected admin, ISP owner, or staff accounts
+        const { protectedIds, protectedEmails } = await getProtectedIdentitySets(supabase);
+        const { data: targetProfile } = await supabase
+            .from("profiles")
+            .select("id, email, role")
+            .eq("id", id)
+            .maybeSingle();
+        const { data: authData } = await supabase.auth.admin.getUserById(id).catch(() => ({ data: { user: null } }));
+        const targetProfileRole = String(targetProfile?.role || "").toLowerCase();
+        const targetMetaRole = String(authData?.user?.user_metadata?.role || "").toLowerCase();
+        const targetEmail = String(targetProfile?.email || authData?.user?.email || "").trim().toLowerCase();
+
+        if (
+            protectedIds.has(String(id)) ||
+            (targetEmail && protectedEmails.has(targetEmail)) ||
+            ADMIN_ROLES.has(targetProfileRole) ||
+            ADMIN_ROLES.has(targetMetaRole)
+        ) {
+            return NextResponse.json(
+                { error: "Protected admin or ISP owner accounts cannot be modified as subscribers." },
+                { status: 403 }
+            );
+        }
+
         const safeUser = username !== undefined && String(username).trim().length >= 3 ? String(username).trim() : undefined;
+        const safeUpdateEmail = email !== undefined ? isRealEmail(email) : undefined;
         const updates: Record<string, any> = {
             updated_at: new Date().toISOString(),
         };
@@ -804,7 +907,9 @@ export async function PUT(request: Request) {
         if (phone !== undefined) updates.phone = phone;
         if (plan !== undefined) updates.plan = plan;
         if (status !== undefined) updates.status = status;
-        if (email !== undefined) updates.email = isRealEmail(email) || null;
+        if (safeUpdateEmail !== undefined) {
+            updates.email = safeUpdateEmail && !protectedEmails.has(safeUpdateEmail) ? safeUpdateEmail : null;
+        }
         if (safeUser !== undefined) updates.username = safeUser;
         if (address !== undefined) updates.address = address;
         if (id_number !== undefined) updates.id_number = id_number;
@@ -816,7 +921,6 @@ export async function PUT(request: Request) {
         if (connection_type !== undefined) updates.connection_type = connection_type;
 
         // Also sync extended fields in auth.users.user_metadata cleanly
-        const { data: authData } = await supabase.auth.admin.getUserById(id).catch(() => ({ data: { user: null } }));
         if (authData?.user) {
             const existingMeta = authData.user.user_metadata || {};
             const mergedMeta: Record<string, any> = { ...existingMeta };
@@ -907,7 +1011,29 @@ export async function DELETE(request: Request) {
             });
         }
 
-        // 2. Try deleting from profiles (+ auth user)
+        // 2. Try deleting from profiles (+ auth user), blocking protected admin/owner profiles
+        const { data: targetProfile } = await supabase
+            .from("profiles")
+            .select("id, email, role")
+            .eq("id", idParam)
+            .maybeSingle();
+
+        if (targetProfile) {
+            const { protectedIds, protectedEmails } = await getProtectedIdentitySets(supabase);
+            const targetEmail = String(targetProfile.email || "").trim().toLowerCase();
+            const targetRole = String(targetProfile.role || "").toLowerCase();
+            if (
+                protectedIds.has(String(idParam)) ||
+                (targetEmail && protectedEmails.has(targetEmail)) ||
+                ADMIN_ROLES.has(targetRole)
+            ) {
+                return NextResponse.json(
+                    { error: "Protected admin or ISP owner accounts cannot be deleted as subscribers." },
+                    { status: 403 }
+                );
+            }
+        }
+
         const { data: profileDeleted, error: profileErr } = await supabase
             .from("profiles")
             .delete()

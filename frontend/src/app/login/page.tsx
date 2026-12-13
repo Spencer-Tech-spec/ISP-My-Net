@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase'
@@ -14,6 +14,18 @@ export default function LoginPage() {
     const [error, setError] = useState<string | null>(null)
     const router = useRouter()
     const supabase = createClient()
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const errParam = new URLSearchParams(window.location.search).get('error');
+        if (errParam) {
+            setError(
+                errParam === 'Unauthorized'
+                    ? 'Unauthorized: Admin or ISP Owner access required. Please sign in again.'
+                    : errParam
+            );
+        }
+    }, [])
 
     const handleLogin = async (e: React.FormEvent) => {
         e.preventDefault()
