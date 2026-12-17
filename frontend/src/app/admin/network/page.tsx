@@ -38,7 +38,7 @@ import {
 import Link from "next/link";
 import { createClient } from "@/lib/supabase";
 import { getClientTenantContext } from "@/utils/tenant";
-import { buildMikrotikHotspotScript, getCanonicalPortalUrl } from "@/utils/mikrotikScript";
+import { buildMikrotikHotspotScript, buildOneLineProvisionCommand, getCanonicalPortalUrl } from "@/utils/mikrotikScript";
 
 type DurationUnit = "Minutes" | "Hours" | "Days" | "Weeks" | "Months" | "Years";
 
@@ -2566,6 +2566,7 @@ export default function NetworkPage() {
                     getPortalUrl(showScriptModal.id),
                     showScriptModal.isp_id
                 );
+                const oneLineCmd = buildOneLineProvisionCommand(showScriptModal.id);
                 return (
                 <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
                     <div className="bg-slate-900 text-slate-100 rounded-3xl shadow-2xl w-full max-w-2xl overflow-hidden animate-in zoom-in-95 duration-200 border border-slate-800">
@@ -2581,10 +2582,27 @@ export default function NetworkPage() {
                             </button>
                         </div>
                         <div className="p-6 space-y-4">
+                            <div className="p-4 bg-emerald-950/60 rounded-2xl border border-emerald-700/60 space-y-2">
+                                <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[11px] font-black uppercase tracking-wider text-emerald-400">
+                                        Recommended: 1-Line Auto-Setup Command
+                                    </span>
+                                    <button
+                                        onClick={() => handleCopy(oneLineCmd, "router-one-liner")}
+                                        className="px-3.5 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black rounded-full text-[11px] flex items-center gap-1.5"
+                                    >
+                                        {copiedLink === "router-one-liner" ? <Check size={13} /> : <Copy size={13} />}
+                                        {copiedLink === "router-one-liner" ? "Copied!" : "Copy 1-Line Command"}
+                                    </button>
+                                </div>
+                                <pre className="text-emerald-200 font-mono text-[11px] whitespace-pre-wrap break-all leading-relaxed">
+{oneLineCmd}
+                                </pre>
+                            </div>
                             <p className="text-xs text-slate-400">
-                                Copy and paste this script into your MikroTik WinBox Terminal to enable walled garden and redirect users to your billing captive portal.
+                                Or copy the Full Script below and paste it into WinBox Terminal (replaces MikroTik login.html with your package store and enables Walled Garden).
                             </p>
-                            <pre className="p-4 bg-slate-950 rounded-2xl border border-slate-800/80 text-emerald-400 font-mono text-xs overflow-x-auto max-h-72 whitespace-pre leading-relaxed">
+                            <pre className="p-4 bg-slate-950 rounded-2xl border border-slate-800/80 text-emerald-400 font-mono text-xs overflow-x-auto max-h-60 whitespace-pre leading-relaxed">
 {routerScript}
                             </pre>
                             <div className="flex gap-3 pt-2">
@@ -2593,7 +2611,7 @@ export default function NetworkPage() {
                                     className="flex-1 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-2"
                                 >
                                     {copiedLink === "router-script" ? <Check size={16} /> : <Copy size={16} />}
-                                    Copy Script to Clipboard
+                                    {copiedLink === "router-script" ? "Copied Full Script!" : "Copy Full Script to Clipboard"}
                                 </button>
                                 <button
                                     onClick={() => setShowScriptModal(null)}

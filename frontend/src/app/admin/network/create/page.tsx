@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase";
 import { getClientTenantContext } from "@/utils/tenant";
-import { buildMikrotikHotspotScript, getCanonicalPortalUrl } from "@/utils/mikrotikScript";
+import { buildMikrotikHotspotScript, buildOneLineProvisionCommand, getCanonicalPortalUrl } from "@/utils/mikrotikScript";
 
 export default function LinkMikroTikWizardPage() {
     const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
@@ -37,6 +37,7 @@ export default function LinkMikroTikWizardPage() {
     const [scriptText, setScriptText] = useState("");
     const [portalUrl, setPortalUrl] = useState("");
     const [copied, setCopied] = useState(false);
+    const [copiedOneLiner, setCopiedOneLiner] = useState(false);
     const [sendMenuOpen, setSendMenuOpen] = useState(false);
     const [openFaq, setOpenFaq] = useState<string | null>(null);
     const [enableHotspot, setEnableHotspot] = useState(true);
@@ -116,6 +117,7 @@ export default function LinkMikroTikWizardPage() {
                         backendScript.includes("www.ispmynet.site") &&
                         backendScript.includes("walled-garden ip") &&
                         backendScript.includes("mynet-heartbeat") &&
+                        backendScript.includes("html-directory-override") &&
                         !/isp-my-net-vkvs\.vercel\.app/i.test(backendScript);
                     setScriptText(isFreshScript ? backendScript : buildFallbackScript(data.id, data.name, generatedPortal, data.isp_id || targetIspId));
                 } else {
@@ -131,6 +133,15 @@ export default function LinkMikroTikWizardPage() {
         } finally {
             setSaving(false);
         }
+    };
+
+    const oneLineCommand = createdRouter?.id ? buildOneLineProvisionCommand(createdRouter.id) : "";
+
+    const copyOneLiner = () => {
+        if (!oneLineCommand) return;
+        navigator.clipboard?.writeText(oneLineCommand);
+        setCopiedOneLiner(true);
+        setTimeout(() => setCopiedOneLiner(false), 2500);
     };
 
     const copyCommand = () => {
@@ -315,13 +326,39 @@ export default function LinkMikroTikWizardPage() {
                         <div>
                             <h2 className="text-base font-black text-slate-900">Run this command on {routerName}</h2>
                             <p className="text-xs text-slate-500">
-                                Open <strong>WinBox → New Terminal</strong>, paste it and press Enter.
+                                Open <strong>WinBox → New Terminal</strong>, paste the <strong>1-Line Auto-Setup Command</strong> below and press Enter (recommended — immune to Wi-Fi/bridge drops).
                             </p>
                         </div>
 
-                        <pre className="p-4 rounded-xl bg-slate-950 text-emerald-300 font-mono text-[11px] overflow-x-auto leading-relaxed">
-                            {scriptText}
-                        </pre>
+                        {oneLineCommand && (
+                            <div className="p-4 rounded-xl bg-emerald-950 border border-emerald-800 space-y-2.5">
+                                <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[11px] font-black uppercase tracking-wider text-emerald-400">
+                                        Option 1 (Recommended): 1-Line Auto-Setup
+                                    </span>
+                                    <button
+                                        type="button"
+                                        onClick={copyOneLiner}
+                                        className="px-3.5 py-1.5 rounded-full bg-emerald-500 hover:bg-emerald-600 text-slate-950 text-xs font-black flex items-center gap-1.5"
+                                    >
+                                        {copiedOneLiner ? <Check size={13} /> : <Copy size={13} />}
+                                        {copiedOneLiner ? "Copied!" : "Copy 1-Line Command"}
+                                    </button>
+                                </div>
+                                <pre className="text-emerald-200 font-mono text-[11px] overflow-x-auto whitespace-pre-wrap break-all leading-relaxed">
+                                    {oneLineCommand}
+                                </pre>
+                            </div>
+                        )}
+
+                        <div className="space-y-2">
+                            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                                Option 2: Full Script (Use if router does not have WAN internet yet)
+                            </p>
+                            <pre className="p-4 rounded-xl bg-slate-950 text-emerald-300 font-mono text-[11px] overflow-x-auto max-h-60 leading-relaxed">
+                                {scriptText}
+                            </pre>
+                        </div>
 
                         <div className="flex flex-wrap items-center gap-2 relative">
                             <button
@@ -330,7 +367,7 @@ export default function LinkMikroTikWizardPage() {
                                 className="px-4 py-2.5 rounded-full bg-orange-500 hover:bg-orange-600 text-white text-xs font-black flex items-center gap-2 shadow-sm"
                             >
                                 {copied ? <Check size={14} /> : <Copy size={14} />}
-                                {copied ? "Copied!" : "Copy command"}
+                                {copied ? "Copied!" : "Copy full script"}
                             </button>
 
                             <div className="relative">
@@ -372,12 +409,12 @@ export default function LinkMikroTikWizardPage() {
                             {
                                 id: "ip",
                                 title: "Private IP (192.168.x.x) shows Offline",
-                                body: "A private LAN IP cannot be reached directly from the cloud server. Enable IP → Cloud DDNS on MikroTik and forward port 8728 from your main ISP router.",
+                                body: "The 1-Line Auto-Setup / Script above installs a 45-second outbound heartbeat so private-IP routers automatically stay Online without opening firewall ports.",
                             },
                             {
                                 id: "login404",
-                                title: "Captive portal shows 404 or old packages",
-                                body: "Ensure hotspot/login.html exists (/ip hotspot profile print checks html-directory). If empty, run /ip hotspot reset-html and re-paste the script above.",
+                                title: "Captive portal shows MikroTik login or 404",
+                                body: "Paste the 1-Line Auto-Setup Command above in WinBox → New Terminal. It detects flash storage automatically, waits for Hotspot HTML files to unpack, replaces login.html, and enables automatic self-healing.",
                             },
                         ].map((faq) => (
                             <div key={faq.id} className="border border-slate-200 rounded-xl overflow-hidden">
