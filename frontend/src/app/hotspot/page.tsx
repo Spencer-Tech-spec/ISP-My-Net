@@ -1,6 +1,8 @@
 "use client";
 
-import React, { useState, useEffect, Suspense } from "react";
+import { PackageTiles, PortalShell } from "@/components/PackageTiles";
+import { sanitizeTheme } from "@/lib/portalTheme";
+import React, { useState, useEffect, useMemo, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import {
     Wifi,
@@ -34,6 +36,7 @@ function HotspotPortalContent() {
     const [packages, setPackages] = useState<any[]>([]);
     const [routerInfo, setRouterInfo] = useState<any | null>(null);
     const [branding, setBranding] = useState<any | null>(null);
+    const theme = useMemo(() => sanitizeTheme(branding?.portal_theme), [branding]);
     const [termsAccepted, setTermsAccepted] = useState(true);
     const [selectedPackage, setSelectedPackage] = useState<any | null>(null);
     const [phoneNumber, setPhoneNumber] = useState("");
@@ -62,17 +65,13 @@ function HotspotPortalContent() {
             ? "/backend-api"
             : process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8000";
 
-    const getMikrotikAuthUrl = (dstUrl = "https://www.google.com") => {
-        try {
-            const parsed = new URL(mikrotikLoginUrl);
-            parsed.searchParams.set("username", "mynet");
-            parsed.searchParams.set("password", "mynet123");
-            parsed.searchParams.set("dst", dstUrl);
-            return parsed.toString();
-        } catch {
-            const sep = mikrotikLoginUrl.includes("?") ? "&" : "?";
-            return `${mikrotikLoginUrl}${sep}username=mynet&password=mynet123&dst=${encodeURIComponent(dstUrl)}`;
-        }
+    // Each customer logs in with their own voucher code, never a shared account
+    const getMikrotikAuthUrl = (code: string, dstUrl = "https://www.google.com") => {
+        const parsed = new URL(mikrotikLoginUrl);
+        parsed.searchParams.set("username", code);
+        parsed.searchParams.set("password", code);
+        parsed.searchParams.set("dst", dstUrl);
+        return parsed.toString();
     };
 
     const triggerConnectedPopup = (details: {
@@ -85,15 +84,28 @@ function HotspotPortalContent() {
         setConnectCountdown(3);
     };
 
+    // Wait until the router has created this customer's login, then send them to it
     useEffect(() => {
-        if (!loginSuccess || connectCountdown === null) return;
-        if (connectCountdown <= 0) {
-            window.location.href = getMikrotikAuthUrl();
-            return;
-        }
-        const t = setTimeout(() => setConnectCountdown((c) => (c !== null ? c - 1 : null)), 1000);
-        return () => clearTimeout(t);
-    }, [loginSuccess, connectCountdown]);
+        if (!loginSuccess) return;
+        let stopped = false;
+        const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+        (async () => {
+            const started = Date.now();
+            while (!stopped && Date.now() - started < 90_000) {
+                try {
+                    const r = await fetch(`${API_BASE}/api/mikrotik/voucher-ready?code=${encodeURIComponent(loginSuccess.code)}`);
+                    if ((await r.json()).ready) {
+                        await sleep(3000);
+                        if (!stopped) window.location.href = getMikrotikAuthUrl(loginSuccess.code);
+                        return;
+                    }
+                } catch {}
+                await sleep(3000);
+            }
+            if (!stopped) setErrorMessage("Your pass is still activating. Wait a minute, then enter your M-Pesa code under 'Have a receipt' to connect.");
+        })();
+        return () => { stopped = true; };
+    }, [loginSuccess]);
 
     useEffect(() => {
         const fetchPortalData = async () => {
@@ -311,13 +323,14 @@ function HotspotPortalContent() {
             let cleanPhone = recoveryPhone.replace(/[\s+]/g, "").trim();
             if (cleanPhone.startsWith("0")) cleanPhone = "254" + cleanPhone.substring(1);
 
-            const { data } = await supabase
-                .from("hotspot_vouchers")
-                .select("*")
-                .ilike("phone_number", `%${cleanPhone}%`)
-                .order("created_at", { ascending: false })
-                .limit(5);
-
+            const res = await fetch("/api/hotspot/recover", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ phone: cleanPhone }),
+            });
+            const json = await res.json();
+            if (!res.ok) throw new Error(json.error || "Search failed");
+            const data = json.vouchers as any[];
             setRecoveredVouchers(data || []);
             if (!data || data.length === 0) {
                 setErrorMessage("No recent vouchers found for this phone number.");
@@ -360,7 +373,7 @@ function HotspotPortalContent() {
     };
 
     return (
-        <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col justify-between selection:bg-blue-500 selection:text-white font-sans">
+        <div style={{ background: theme.pageBg }} className="min-h-screen text-slate-100 flex flex-col justify-between selection:bg-blue-500 selection:text-white font-sans">
             {/* Top Bar / Header */}
             <header className="px-6 py-5 border-b border-slate-800 bg-slate-950/80 backdrop-blur-md sticky top-0 z-40">
                 <div className="max-w-xl mx-auto flex items-center justify-between">
@@ -392,7 +405,7 @@ function HotspotPortalContent() {
             </header>
 
             {/* Main Content Area */}
-            <main className="flex-1 max-w-xl w-full mx-auto p-4 sm:p-6 flex flex-col justify-center py-8">
+            <main className="flex-1 max-w-3xl w-full mx-auto p-4 sm:p-6 flex flex-col justify-center py-8">
                 {/* Navigation Pills */}
                 <div className="grid grid-cols-3 gap-1.5 p-1.5 bg-slate-950/60 rounded-2xl border border-slate-800 mb-6">
                     <button
@@ -502,43 +515,13 @@ function HotspotPortalContent() {
                                 </div>
                             </div>
                         ) : (
-                            <form onSubmit={handleBuyPackage} className="space-y-6">
+                            <PortalShell theme={theme}><form onSubmit={handleBuyPackage} className="space-y-6">
                                 {/* Package Selection Grid */}
                                 <div className="space-y-2.5">
                                     <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider ml-1">
                                         Select Internet Pass
                                     </label>
-                                    <div className="grid grid-cols-2 gap-3">
-                                        {packages.map((pkg) => {
-                                            const isSelected = selectedPackage?.id === pkg.id;
-                                            return (
-                                                <button
-                                                    type="button"
-                                                    key={pkg.id}
-                                                    onClick={() => setSelectedPackage(pkg)}
-                                                    className={`p-4 rounded-2xl border text-left transition-all relative flex flex-col justify-between ${
-                                                        isSelected
-                                                            ? "bg-blue-600/15 border-blue-500 text-white shadow-lg shadow-blue-600/10"
-                                                            : "bg-slate-950/70 border-slate-800 text-slate-300 hover:border-slate-700"
-                                                    }`}
-                                                >
-                                                    <div>
-                                                        <div className="flex items-center justify-between mb-1">
-                                                            <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md bg-white/10 text-blue-300">
-                                                                {pkg.duration_label}
-                                                            </span>
-                                                        </div>
-                                                        <h4 className="font-extrabold text-sm text-white mt-1">{pkg.name}</h4>
-                                                    </div>
-
-                                                    <div className="mt-4 pt-2 border-t border-white/5 flex items-baseline justify-between">
-                                                        <span className="text-lg font-black text-white">KES {pkg.price}</span>
-                                                        <span className="text-[10px] text-slate-400 font-bold">{pkg.speed_limit || "5M/5M"}</span>
-                                                    </div>
-                                                </button>
-                                            );
-                                        })}
-                                    </div>
+                                    <PackageTiles theme={theme} packages={packages} selectedId={selectedPackage?.id} onSelect={setSelectedPackage} />
                                 </div>
 
                                 {/* Phone Number Input */}
@@ -579,8 +562,8 @@ function HotspotPortalContent() {
                                 <button
                                     type="submit"
                                     disabled={paymentProcessing || !selectedPackage || (Boolean(branding?.require_terms) && !termsAccepted)}
-                                    style={branding?.brand_color ? { backgroundColor: branding.brand_color } : undefined}
-                                    className="w-full py-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:opacity-95 text-white font-black rounded-2xl text-base shadow-xl flex items-center justify-center gap-2 transition-all active:scale-95 disabled:opacity-50"
+                                    style={{ backgroundColor: theme.buttonBg, color: theme.buttonText }}
+                                    className="w-full py-4 hover:opacity-95 text-white font-black rounded-2xl text-base shadow-xl flex items-center justify-center gap-2 transition-all active:scale-95 disabled:opacity-50"
                                 >
                                     {paymentProcessing ? (
                                         <>
@@ -590,11 +573,11 @@ function HotspotPortalContent() {
                                     ) : (
                                         <>
                                             <Zap className="w-5 h-5" />
-                                            Pay KES {selectedPackage?.price || 0} via M-Pesa
+                                            Pay {theme.currencyLabel} {selectedPackage?.price || 0}
                                         </>
                                     )}
                                 </button>
-                            </form>
+                            </form></PortalShell>
                         )}
                     </>
                 )}
@@ -630,7 +613,7 @@ function HotspotPortalContent() {
                                 </div>
 
                                 <a
-                                    href={getMikrotikAuthUrl()}
+                                    href={getMikrotikAuthUrl(loginSuccess.code)}
                                     className="w-full py-4 bg-emerald-600 hover:bg-emerald-500 text-white font-black rounded-2xl text-base shadow-xl shadow-emerald-600/30 flex items-center justify-center gap-2 transition-all block"
                                 >
                                     Start Browsing Internet →
@@ -777,13 +760,11 @@ function HotspotPortalContent() {
                         </div>
 
                         <p className="text-xs text-slate-400">
-                            {connectCountdown !== null && connectCountdown > 0
-                                ? `Connecting your device to internet in ${connectCountdown}s...`
-                                : "Connecting your device..."}
+                            Activating your pass and connecting your device...
                         </p>
 
                         <a
-                            href={getMikrotikAuthUrl()}
+                            href={getMikrotikAuthUrl(loginSuccess.code)}
                             className="w-full py-4 bg-emerald-600 hover:bg-emerald-500 text-white font-black rounded-2xl text-base shadow-xl shadow-emerald-600/30 flex items-center justify-center gap-2 transition-all block"
                         >
                             Connect &amp; Start Browsing →

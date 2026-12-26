@@ -3,8 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://asuxwdfunyfsymjhmexx.supabase.co";
 const SERVICE_KEY =
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFzdXh3ZGZ1bnlmc3ltamhtZXh4Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc3MDM2NDQxMiwiZXhwIjoyMDg1OTQwNDEyfQ.2pRrcX7n_40pGrq6QTCtNA4_ThEs9YZQCgfsI3Zzqzk";
+    process.env.SUPABASE_SERVICE_ROLE_KEY || "";
 
 function getAdminClient() {
     return createClient(SUPABASE_URL, SERVICE_KEY, {
@@ -114,6 +113,7 @@ export async function GET(request: Request) {
                     brand_logo_url: tData.brand_logo_url || "",
                     brand_color: tData.brand_color || "#7C3AED",
                     brand_font: tData.brand_font || "Plus Jakarta Sans",
+                    portal_theme: tData.portal_theme ?? null,
                     support_phone: tData.support_phone || tData.phone || "",
                     support_email: tData.support_email || tData.owner_email || "",
                     require_terms: Boolean(tData.require_terms),

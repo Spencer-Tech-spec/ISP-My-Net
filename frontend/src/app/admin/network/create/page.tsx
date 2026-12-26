@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase";
 import { getClientTenantContext } from "@/utils/tenant";
+import { fetchSetupInfo } from "@/lib/authFetch";
 import { buildMikrotikHotspotScript, buildOneLineProvisionCommand, getCanonicalPortalUrl } from "@/utils/mikrotikScript";
 
 export default function LinkMikroTikWizardPage() {
@@ -35,6 +36,7 @@ export default function LinkMikroTikWizardPage() {
     const [saving, setSaving] = useState(false);
     const [createdRouter, setCreatedRouter] = useState<any>(null);
     const [scriptText, setScriptText] = useState("");
+    const [setupInfo, setSetupInfo] = useState<{ setupKey: string; syncToken: string } | null>(null);
     const [portalUrl, setPortalUrl] = useState("");
     const [copied, setCopied] = useState(false);
     const [copiedOneLiner, setCopiedOneLiner] = useState(false);
@@ -107,25 +109,10 @@ export default function LinkMikroTikWizardPage() {
             const generatedPortal = getCanonicalPortalUrl(data.id, currentOrigin);
             setPortalUrl(generatedPortal);
 
-            // Try fetching authoritative script from backend, ignoring stale legacy URLs
-            try {
-                const res = await fetch(`${getApiBase()}/api/mikrotik/generate-script/${data.id}`);
-                if (res.ok) {
-                    const j = await res.json();
-                    const backendScript: string = j.script || "";
-                    const isFreshScript =
-                        backendScript.includes("www.ispmynet.site") &&
-                        backendScript.includes("walled-garden ip") &&
-                        backendScript.includes("mynet-heartbeat") &&
-                        backendScript.includes("html-directory-override") &&
-                        !/isp-my-net-vkvs\.vercel\.app/i.test(backendScript);
-                    setScriptText(isFreshScript ? backendScript : buildFallbackScript(data.id, data.name, generatedPortal, data.isp_id || targetIspId));
-                } else {
-                    setScriptText(buildFallbackScript(data.id, data.name, generatedPortal, data.isp_id || targetIspId));
-                }
-            } catch {
-                setScriptText(buildFallbackScript(data.id, data.name, generatedPortal, data.isp_id || targetIspId));
-            }
+            // Secrets are issued per router, only to signed-in owners
+            const info = await fetchSetupInfo(supabase, data.id);
+            setSetupInfo(info);
+            setScriptText(buildMikrotikHotspotScript(data.id, data.name, generatedPortal, data.isp_id || targetIspId, info.syncToken));
 
             setStep(2);
         } catch (err: any) {
@@ -135,7 +122,7 @@ export default function LinkMikroTikWizardPage() {
         }
     };
 
-    const oneLineCommand = createdRouter?.id ? buildOneLineProvisionCommand(createdRouter.id) : "";
+    const oneLineCommand = createdRouter?.id ? buildOneLineProvisionCommand(createdRouter.id, setupInfo?.setupKey) : "";
 
     const copyOneLiner = () => {
         if (!oneLineCommand) return;

@@ -38,6 +38,7 @@ import {
 import Link from "next/link";
 import { createClient } from "@/lib/supabase";
 import { getClientTenantContext } from "@/utils/tenant";
+import { authHeaders, fetchSetupInfo } from "@/lib/authFetch";
 import { buildMikrotikHotspotScript, buildOneLineProvisionCommand, getCanonicalPortalUrl } from "@/utils/mikrotikScript";
 
 type DurationUnit = "Minutes" | "Hours" | "Days" | "Weeks" | "Months" | "Years";
@@ -202,6 +203,12 @@ export default function NetworkPage() {
     };
 
     const supabase = createClient();
+    const [setupInfo, setSetupInfo] = useState<{ setupKey: string; syncToken: string } | null>(null);
+    useEffect(() => {
+        setSetupInfo(null);
+        if (showScriptModal?.id) fetchSetupInfo(supabase, showScriptModal.id).then(setSetupInfo).catch(() => {});
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [showScriptModal?.id]);
     const getApiBase = () => {
         if (typeof window !== "undefined") {
             const host = window.location.hostname;
@@ -730,7 +737,7 @@ export default function NetworkPage() {
 
             const response = await fetch(`${API_BASE}/api/mikrotik/vouchers/rescue`, {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: { "Content-Type": "application/json", ...(await authHeaders(supabase)) },
                 body: JSON.stringify({
                     phone_number: rescueForm.phone_number,
                     router_id: rescueForm.router_id ? Number(rescueForm.router_id) : null,
@@ -2564,9 +2571,10 @@ export default function NetworkPage() {
                     showScriptModal.id,
                     showScriptModal.name,
                     getPortalUrl(showScriptModal.id),
-                    showScriptModal.isp_id
+                    showScriptModal.isp_id,
+                    setupInfo?.syncToken
                 );
-                const oneLineCmd = buildOneLineProvisionCommand(showScriptModal.id);
+                const oneLineCmd = buildOneLineProvisionCommand(showScriptModal.id, setupInfo?.setupKey);
                 return (
                 <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
                     <div className="bg-slate-900 text-slate-100 rounded-3xl shadow-2xl w-full max-w-2xl overflow-hidden animate-in zoom-in-95 duration-200 border border-slate-800">

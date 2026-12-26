@@ -325,6 +325,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         { label: "Payroll Control", href: "/admin/payroll", icon: <CreditCard size={18} /> },
         { label: "Staff Management", href: "/admin/employees", icon: <UserCog size={18} /> },
         { label: "Branding", href: "/admin/branding", icon: <Palette size={18} /> },
+        { label: "Packages Page Design", href: "/admin/portal-design", icon: <Palette size={18} /> },
         { label: "Settings", href: "/admin/settings", icon: <Settings size={18} /> },
     ];
 
@@ -391,6 +392,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             items: [
                 { label: "Staff", href: "/admin/employees", icon: <UserCog size={17} /> },
                 { label: "Branding", href: "/admin/branding", icon: <Palette size={17} /> },
+                { label: "Packages Page Design", href: "/admin/portal-design", icon: <Palette size={17} /> },
                 { label: "Settings", href: "/admin/settings", icon: <Settings size={17} /> },
             ],
         },

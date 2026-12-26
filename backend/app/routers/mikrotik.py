@@ -8,6 +8,9 @@ import string
 import os
 from datetime import datetime, timedelta, timezone
 from app.database import supabase
+from app.utils.tenant import TenantContext, require_manager
+import hmac, hashlib, re
+from fastapi.responses import PlainTextResponse
 from app.utils.router_heartbeat import (
     get_recent_heartbeat,
     in_cold_boot_grace,
@@ -119,7 +122,7 @@ async def get_hotspot_packages(router_id: Optional[int] = None):
         return []
 
 @router.post("/packages")
-async def create_hotspot_package(pkg: PackageCreateRequest):
+async def create_hotspot_package(pkg: PackageCreateRequest, ctx: TenantContext = Depends(require_manager)):
     if not supabase:
         raise HTTPException(status_code=500, detail="Database client not configured")
     try:
@@ -139,11 +142,11 @@ async def create_hotspot_package(pkg: PackageCreateRequest):
         raise HTTPException(status_code=400, detail=str(e))
 
 @router.get("/vouchers")
-async def get_vouchers(phone: Optional[str] = None, router_id: Optional[int] = None, status: Optional[str] = None):
+async def get_vouchers(phone: Optional[str] = None, router_id: Optional[int] = None, status: Optional[str] = None, ctx: TenantContext = Depends(require_manager)):
     if not supabase:
         return []
     try:
-        query = supabase.table("hotspot_vouchers").select("*")
+        query = supabase.table("hotspot_vouchers").select("*").eq("isp_id", ctx.isp_id)
         if phone:
             clean_phone = phone.replace("+", "").strip()
             query = query.ilike("phone_number", f"%{clean_phone}%")
@@ -158,7 +161,7 @@ async def get_vouchers(phone: Optional[str] = None, router_id: Optional[int] = N
         return []
 
 @router.post("/vouchers/rescue")
-async def rescue_allocate_voucher(req: RescueVoucherRequest):
+async def rescue_allocate_voucher(req: RescueVoucherRequest, ctx: TenantContext = Depends(require_manager)):
     """
     Allocates a lost, delayed, or manual voucher to a user who paid without receiving connection.
     """
@@ -167,6 +170,11 @@ async def rescue_allocate_voucher(req: RescueVoucherRequest):
         clean_phone = "254" + clean_phone[1:]
     elif not clean_phone.startswith("254") and len(clean_phone) == 9:
         clean_phone = "254" + clean_phone
+
+    if req.router_id and supabase:
+        owned = supabase.table("mikrotik_routers").select("isp_id").eq("id", req.router_id).limit(1).execute().data
+        if not owned or str(owned[0].get("isp_id")) != str(ctx.isp_id):
+            raise HTTPException(status_code=403, detail="That router is not yours.")
 
     code = generate_voucher_code()
     
@@ -213,6 +221,7 @@ async def rescue_allocate_voucher(req: RescueVoucherRequest):
         "speed_limit": speed,
         "allocated_by": req.allocated_by or "admin",
         "notes": req.notes or "Rescued lost / delayed payment allocation",
+        "isp_id": ctx.isp_id,
         "expires_at": expires_at.isoformat()
     }
 
@@ -236,7 +245,7 @@ async def rescue_allocate_voucher(req: RescueVoucherRequest):
     )
 
     # Generate RouterOS CLI command to paste into MikroTik if needed
-    mikrotik_command = f'/ip hotspot user add name="{code}" password="{code}" limit-uptime={duration_mins}m rate-limit="{speed}" comment="Rescued for {clean_phone}"'
+    mikrotik_command = "Not needed: the router picks this voucher up automatically within about 10 seconds."
 
     return {
         "status": "success",
@@ -248,227 +257,9 @@ async def rescue_allocate_voucher(req: RescueVoucherRequest):
     }
 
 @router.get("/generate-script/{router_id}")
-async def generate_router_script(router_id: int):
-    """
-    Generates a MikroTik RouterOS CLI script to configure walled garden, captive portal redirect, and radius/hotspot billing link.
-    """
-    router_data = None
-    if supabase:
-        try:
-            r_res = supabase.table("mikrotik_routers").select("*").eq("id", router_id).single().execute()
-            router_data = r_res.data
-        except Exception as e:
-            print(f"Error fetching router: {e}")
+async def generate_script_retired(router_id: int):
+    raise HTTPException(status_code=410, detail="Retired. Copy the setup command from the Network page of your dashboard.")
 
-    raw_router_name = router_data.get("name", f"Router-{router_id}") if router_data else f"Router-{router_id}"
-    router_name = str(raw_router_name).replace('"', '').strip() or f"Router-{router_id}"
-    encoded_router_name = quote(router_name, safe="")
-    login_html_url = f"https://www.ispmynet.site/api/mikrotik/login-html?router={router_id}&name={encoded_router_name}"
-
-    raw_env_url = (os.getenv("PUBLIC_PORTAL_URL") or os.getenv("FRONTEND_URL") or "").strip().rstrip("/")
-    if not raw_env_url or "vercel.app" in raw_env_url or "your-app" in raw_env_url or "localhost" in raw_env_url:
-        frontend_url = "https://www.ispmynet.site"
-    elif "ispmynet.site" in raw_env_url:
-        frontend_url = "https://www.ispmynet.site"
-    else:
-        frontend_url = raw_env_url
-
-    raw_portal_url = router_data.get("portal_link") if router_data else None
-    if not raw_portal_url or "localhost" in raw_portal_url or "vercel.app" in raw_portal_url or "your-app" in raw_portal_url:
-        portal_url = f"{frontend_url}/hotspot?router={router_id}"
-    else:
-        portal_url = raw_portal_url.replace("https://ispmynet.site", "https://www.ispmynet.site")
-
-    redirect_target = f"{portal_url}&hs-name={encoded_router_name}&link-login=\\$(link-login-esc)&mac=\\$(mac-esc)"
-
-    router_isp_id = str(router_data.get("isp_id") or "").strip() if router_data else ""
-    hb_url = (
-        f"https://isp-my-net.onrender.com/api/mikrotik/heartbeat/{router_id}/{router_isp_id}"
-        if router_isp_id
-        else f"https://isp-my-net.onrender.com/api/mikrotik/heartbeat/{router_id}"
-    )
-
-    hb_event = (
-        f':do {{ /tool fetch url=\\"{hb_url}\\" output=none check-certificate=no }} on-error={{}}; '
-        f':do {{ :local hs [/ip hotspot find disabled=no]; :if ([:len \\$hs] > 0) do={{ '
-        f':local pn [/ip hotspot get [:pick \\$hs 0] profile]; '
-        f':local hd [/ip hotspot profile get [find name=\\$pn] html-directory]; '
-        f':local f [/file find name=\\"\\$hd/login.html\\"]; :local fix false; '
-        f':if ([:len \\$f] = 0) do={{ :set fix true }} else={{ :if ([/file get [:pick \\$f 0] size] > 1500) do={{ :set fix true }} }}; '
-        f':if (\\$fix) do={{ /tool fetch url=\\"{login_html_url}\\" dst-path=\\"\\$hd/login.html\\" check-certificate=no }} }} }} on-error={{}}'
-    )
-
-    script = f"""# ============================================================
-# MY NET BILLING - MIKROTIK HOTSPOT CONFIGURATION SCRIPT
-# Router: {router_name} (ID: {router_id})
-# Portal: {portal_url}
-# ============================================================
-
-# 0. Configure DNS, Walled Garden, User Profile & Auto-Login before bridge changes
-:do {{ /ip dns set allow-remote-requests=yes servers=8.8.8.8,1.1.1.1 }} on-error={{}}
-/ip hotspot walled-garden
-:do {{ remove [find comment~"^(Allow |MyNet )"] }} on-error={{}}
-:do {{ add dst-host="www.ispmynet.site" action=allow comment="MyNet Portal WWW" }} on-error={{}}
-:do {{ add dst-host="ispmynet.site" action=allow comment="MyNet Portal Apex" }} on-error={{}}
-:do {{ add dst-host="*.ispmynet.site" action=allow comment="MyNet Subdomains" }} on-error={{}}
-:do {{ add dst-host="*.vercel-dns-017.com" action=allow comment="MyNet Vercel CNAME" }} on-error={{}}
-:do {{ add dst-host="*.vercel.app" action=allow comment="MyNet Vercel Portal" }} on-error={{}}
-:do {{ add dst-host="*.onrender.com" action=allow comment="MyNet Render Backend" }} on-error={{}}
-:do {{ add dst-host="*.supabase.co" action=allow comment="MyNet Supabase Cloud" }} on-error={{}}
-:do {{ add dst-host="*.payhero.co.ke" action=allow comment="MyNet PayHero Gateway" }} on-error={{}}
-:do {{ add dst-host="*.safaricom.co.ke" action=allow comment="MyNet Safaricom M-Pesa" }} on-error={{}}
-:do {{ add dst-host="*mynet*" action=allow comment="MyNet Billing Portal" }} on-error={{}}
-
-/ip hotspot walled-garden ip
-:do {{ remove [find comment~"^MyNet "] }} on-error={{}}
-:do {{ add dst-host="www.ispmynet.site" action=accept comment="MyNet Portal WWW IP" }} on-error={{}}
-:do {{ add dst-host="ispmynet.site" action=accept comment="MyNet Portal Apex IP" }} on-error={{}}
-:do {{ add dst-address="64.29.17.0/24" action=accept comment="MyNet Portal Edge1" }} on-error={{}}
-:do {{ add dst-address="216.198.79.0/24" action=accept comment="MyNet Portal Edge2" }} on-error={{}}
-:do {{ add dst-address="76.76.21.0/24" action=accept comment="MyNet Portal Edge3" }} on-error={{}}
-:do {{ add dst-host="isp-my-net.onrender.com" action=accept comment="MyNet Render IP" }} on-error={{}}
-:do {{ add dst-host="asuxwdfunyfsymjhmexx.supabase.co" action=accept comment="MyNet Supabase IP" }} on-error={{}}
-
-:do {{ /ip hotspot user profile add name="default-billing" shared-users=unlimited keepalive-timeout=5m }} on-error={{}}
-:do {{ /ip hotspot user profile set [find name="default-billing"] shared-users=unlimited }} on-error={{}}
-:do {{ /ip hotspot user add name="mynet" password="mynet123" profile="default-billing" }} on-error={{}}
-
-# 1. Detect Flash storage & Bootstrap Bridge/IP/DHCP/NAT/Hotspot if none exists yet
-:local hasFlash (([:len [/file find name="flash"]] > 0) || ([:len [/file find name~"^flash/"]] > 0))
-:local hsDir "mynet-hotspot"
-:if ($hasFlash) do={{ :set hsDir "flash/mynet-hotspot" }}
-
-:if ([:len [/ip hotspot find]] = 0) do={{
-    :local wanIf "ether1"
-    :do {{
-        :local dc [/ip dhcp-client find disabled=no]
-        :if ([:len $dc] > 0) do={{ :set wanIf [/ip dhcp-client get [:pick $dc 0] interface] }}
-    }} on-error={{}}
-    :if ([:len [/interface bridge find name="bridge-hotspot"]] = 0) do={{
-        /interface bridge add name="bridge-hotspot" comment="MyNet Hotspot Bridge"
-    }}
-    :if ([:len [/ip address find interface="bridge-hotspot"]] = 0) do={{
-        /ip address add address=10.5.50.1/24 interface="bridge-hotspot" comment="MyNet Hotspot Gateway"
-    }}
-    :if ([:len [/ip pool find name="hs-pool-1"]] = 0) do={{
-        /ip pool add name="hs-pool-1" ranges=10.5.50.2-10.5.50.254
-    }}
-    :if ([:len [/ip dhcp-server network find address="10.5.50.0/24"]] = 0) do={{
-        /ip dhcp-server network add address=10.5.50.0/24 gateway=10.5.50.1 dns-server=10.5.50.1
-    }}
-    :if ([:len [/ip dhcp-server find interface="bridge-hotspot"]] = 0) do={{
-        /ip dhcp-server add name="hs-dhcp" interface="bridge-hotspot" address-pool="hs-pool-1" lease-time=1h disabled=no
-    }}
-    :if ([:len [/ip firewall nat find src-address="10.5.50.0/24"]] = 0) do={{
-        /ip firewall nat add chain=srcnat src-address=10.5.50.0/24 action=masquerade comment="MyNet Hotspot NAT"
-    }}
-    :if ([:len [/ip hotspot profile find name="hsprof1"]] = 0) do={{
-        /ip hotspot profile add name="hsprof1" hotspot-address=10.5.50.1 dns-name="" html-directory=$hsDir html-directory-override="" login-by=http-chap,http-pap,cookie use-radius=no
-    }} else={{
-        /ip hotspot profile set [find name="hsprof1"] hotspot-address=10.5.50.1 dns-name="" html-directory=$hsDir html-directory-override="" login-by=http-chap,http-pap,cookie use-radius=no
-    }}
-    /ip hotspot add name="hotspot1" interface="bridge-hotspot" address-pool="hs-pool-1" profile="hsprof1" disabled=no
-    :foreach p in=[/interface find] do={{
-        :local pn [/interface get $p name]
-        :local pt [/interface get $p type]
-        :if ((($pt = "wlan") || ($pt = "ether") || ($pt = "wifi")) && ($pn != $wanIf)) do={{
-            :if (([:len [/interface bridge port find interface=$pn]] = 0) && ([:len [/ip address find interface=$pn]] = 0)) do={{
-                :do {{ /interface bridge port add bridge="bridge-hotspot" interface=$pn }} on-error={{}}
-            }}
-        }}
-    }}
-}}
-
-# 2. Keep wlan1 attached if Hotspot runs on a Bridge & update SSID safely
-:do {{
-    :local hsIds [/ip hotspot find disabled=no]
-    :if ([:len $hsIds] > 0) do={{
-        :local hsIface [/ip hotspot get [:pick $hsIds 0] interface]
-        :local isBr ([:len [/interface bridge find name=$hsIface]] > 0)
-        :local hasWlan ([:len [/interface wireless find default-name=wlan1]] > 0)
-        :local inBr ([:len [/interface bridge port find interface="wlan1"]] > 0)
-        :if ($isBr && $hasWlan && ($inBr = false)) do={{
-            /interface bridge port add bridge=$hsIface interface=wlan1
-        }}
-    }}
-}} on-error={{}}
-:do {{
-    :if ([:len [/interface wireless find default-name=wlan1]] > 0) do={{
-        /interface wireless set [find default-name=wlan1] mode=ap-bridge ssid="{router_name}" disabled=no
-    }}
-}} on-error={{}}
-
-# 3. Clear overrides, wait for Hotspot HTML unpack, then replace & verify login.html
-:do {{ /ip dhcp-server network set [find address="10.5.50.0/24"] dns-server=10.5.50.1 }} on-error={{}}
-:do {{ /ip hotspot profile set [find] dns-name="" html-directory-override="" login-by=http-chap,http-pap,cookie use-radius=no }} on-error={{}}
-{{
-:local pUrl "{redirect_target}"
-:local loginHtml "<!DOCTYPE html><html><head><meta charset=\\"utf-8\\"><meta name=\\"viewport\\" content=\\"width=device-width,initial-scale=1\\"><meta http-equiv=\\"refresh\\" content=\\"0; url=$pUrl\\"><title>{router_name} WiFi Portal</title></head><body style=\\"font-family:sans-serif;text-align:center;padding:40px;background:#0f172a;color:#fff\\"><h3>Opening {router_name} WiFi Portal...</h3><p><a href=\\"$pUrl\\" style=\\"display:inline-block;padding:12px 24px;background:#2563eb;color:#fff;border-radius:10px;text-decoration:none;font-weight:bold\\">Tap here to Buy WiFi Package</a></p><script>window.location.replace(\\"$pUrl\\");</script></body></html>"
-:local updated 0
-
-:foreach hsId in=[/ip hotspot find] do={{
-    :local profName [/ip hotspot get $hsId profile]
-    :local pIds [/ip hotspot profile find name=$profName]
-    :if ([:len $pIds] > 0) do={{
-        :local targetDir [/ip hotspot profile get [:pick $pIds 0] html-directory]
-        :if ([:len $targetDir] = 0) do={{
-            :set targetDir $hsDir
-            :do {{ /ip hotspot profile set [:pick $pIds 0] html-directory=$targetDir }} on-error={{}}
-        }}
-        :local tries 0
-        :while (([:len [/file find name="$targetDir/login.html"]] = 0) && ([:len [/file find name="flash/$targetDir/login.html"]] = 0) && ($tries < 8)) do={{
-            :delay 1s
-            :set tries ($tries + 1)
-        }}
-        :if ([:len [/file find name="$targetDir/login.html"]] > 0) do={{
-            :do {{ /file set [find name="$targetDir/login.html"] contents=$loginHtml }} on-error={{}}
-        }} else={{
-            :if ([:len [/file find name="flash/$targetDir/login.html"]] > 0) do={{
-                :do {{ /file set [find name="flash/$targetDir/login.html"] contents=$loginHtml }} on-error={{}}
-            }} else={{
-                :do {{ /file add name="$targetDir" type=directory }} on-error={{}}
-                :do {{ /file add name="$targetDir/login.html" contents=$loginHtml }} on-error={{}}
-            }}
-        }}
-        :if ([:len [/file find name="$targetDir/login.html"]] > 0) do={{
-            :local fsz [/file get [find name="$targetDir/login.html"] size]
-            :if ($fsz < 1500) do={{ :set updated ($updated + 1) }}
-            :put ("Verified " . "$targetDir/login.html" . " (" . $fsz . " bytes)")
-        }}
-        :if ([:len [/file find name="flash/$targetDir/login.html"]] > 0) do={{
-            :local fsz2 [/file get [find name="flash/$targetDir/login.html"] size]
-            :if ($fsz2 < 1500) do={{ :set updated ($updated + 1) }}
-            :put ("Verified " . "flash/$targetDir/login.html" . " (" . $fsz2 . " bytes)")
-        }}
-    }}
-}}
-
-:foreach f in=[/file find name~"login\\\\.html\\$"] do={{
-    :local fn [/file get $f name]
-    :if (($fn = "login.html") || ($fn ~ "/login\\\\.html\\$")) do={{
-        :do {{ /file set $f contents=$loginHtml; :set updated ($updated + 1) }} on-error={{}}
-    }}
-}}
-:put "Verified MyNet login.html writes: $updated"
-}}
-
-# 4. Enable 45s Outbound Cloud Heartbeat + Auto-Heal login.html if RouterOS ever resets it
-:do {{ /system scheduler remove [find name="mynet-heartbeat"] }} on-error={{}}
-:do {{ /system scheduler add name="mynet-heartbeat" interval=45s start-time=startup on-event="{hb_event}" }} on-error={{}}
-:do {{ /tool fetch url="{hb_url}" output=none check-certificate=no }} on-error={{}}
-
-:put "Active Hotspots: $[:len [/ip hotspot find disabled=no]]"
-:put "MyNet Hotspot configuration applied for {router_name}! Hotspot Portal Link: {portal_url}"
-"""
-
-    return {
-        "status": "success",
-        "router_id": router_id,
-        "router_name": router_name,
-        "portal_url": portal_url,
-        "one_line_command": f':do {{ /tool fetch url="https://www.ispmynet.site/api/mikrotik/provision?router={router_id}" dst-path="mynet-setup.rsc" mode=https check-certificate=no; :delay 1s; /import mynet-setup.rsc }} on-error={{ :put "Download failed - verify router internet/DNS or paste the Full Script below" }}',
-        "script": script
-    }
 
 @router.delete("/routers/{router_id}")
 async def delete_router(router_id: int):
@@ -670,3 +461,88 @@ async def get_live_subscribers(router_id: Optional[int] = None):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+
+
+# ---------------------------------------------------------------------------
+# Per-customer router logins
+# ---------------------------------------------------------------------------
+_SAFE_CODE = re.compile(r"^[A-Za-z0-9_-]{4,32}$")
+_SAFE_RATE = re.compile(r"^\d{1,4}[kKmM]?/\d{1,4}[kKmM]?$")
+
+
+def _router_sync_token(router_id: int) -> str:
+    """Must match routerSyncToken() in the frontend (HMAC of the shared ROUTER_SECRET)."""
+    secret = os.getenv("ROUTER_SECRET", "")
+    if not secret:
+        raise HTTPException(status_code=500, detail="ROUTER_SECRET is not configured")
+    return hmac.new(secret.encode(), f"sync:{router_id}".encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def _ros_duration(minutes: int) -> str:
+    d, rem = divmod(max(int(minutes), 1), 1440)
+    h, m = divmod(rem, 60)
+    return (f"{d}d" if d else "") + (f"{h}h" if h else "") + (f"{m}m" if m else "") or "1m"
+
+
+@router.get("/sync/{router_id}/{token}", response_class=PlainTextResponse)
+async def router_sync(router_id: int, token: str):
+    """
+    Called by the router every few seconds. Returns a RouterOS script that creates one unique
+    hotspot login per paid voucher (with that package's time, speed and device limits) and
+    removes logins whose pass has expired.
+    """
+    if not hmac.compare_digest(token, _router_sync_token(router_id)):
+        raise HTTPException(status_code=403, detail="Invalid sync key")
+    if not supabase:
+        raise HTTPException(status_code=503, detail="Database unavailable")
+
+    now = datetime.now(timezone.utc).isoformat()
+    live = (supabase.table("hotspot_vouchers").select("*").eq("router_id", router_id)
+            .eq("status", "active").gte("expires_at", now).limit(1000).execute().data or [])
+    expired = (supabase.table("hotspot_vouchers").select("id, code").eq("router_id", router_id)
+               .lt("expires_at", now).not_.is_("synced_at", "null").is_("removed_at", "null").limit(500).execute().data or [])
+
+    pkg_ids = list({v["package_id"] for v in live if v.get("package_id")})
+    pkgs = {}
+    if pkg_ids:
+        for p in supabase.table("hotspot_packages").select("id, device_limit, data_limit_mb").in_("id", pkg_ids).execute().data or []:
+            pkgs[p["id"]] = p
+
+    lines = ["# MyNet voucher sync"]
+    profiles = set()
+    for v in live:
+        code = str(v.get("code") or "")
+        if not _SAFE_CODE.match(code):
+            continue
+        pkg = pkgs.get(v.get("package_id"), {})
+        speed = str(v.get("speed_limit") or "5M/5M")
+        speed = speed if _SAFE_RATE.match(speed) else "5M/5M"
+        devices = max(1, min(int(pkg.get("device_limit") or 1), 10))
+        profile = f"mn-{speed.replace('/', '-')}-d{devices}"
+        if profile not in profiles:
+            profiles.add(profile)
+            lines.append(f':do {{ /ip hotspot user profile add name="{profile}" rate-limit="{speed}" shared-users={devices} keepalive-timeout=5m }} on-error={{}}')
+        data_mb = int(pkg.get("data_limit_mb") or 0)
+        data = f" limit-bytes-total={data_mb * 1048576}" if data_mb > 0 else ""
+        lines.append(f':do {{ /ip hotspot user add name="{code}" password="{code}" profile="{profile}" limit-uptime={_ros_duration(v.get("duration_minutes") or 60)}{data} comment="mynet voucher" }} on-error={{}}')
+    for v in expired:
+        code = str(v.get("code") or "")
+        if _SAFE_CODE.match(code):
+            lines.append(f':do {{ /ip hotspot active remove [find user="{code}"] }} on-error={{}}')
+            lines.append(f':do {{ /ip hotspot user remove [find name="{code}"] }} on-error={{}}')
+
+    new_ids = [v["id"] for v in live if not v.get("synced_at")]
+    if new_ids:
+        supabase.table("hotspot_vouchers").update({"synced_at": now}).in_("id", new_ids).execute()
+    if expired:
+        supabase.table("hotspot_vouchers").update({"removed_at": now}).in_("id", [v["id"] for v in expired]).execute()
+    return "\n".join(lines) + "\n"
+
+
+@router.get("/voucher-ready")
+async def voucher_ready(code: str):
+    """The customer page polls this and only sends the customer to the router login once the router has the login."""
+    if not _SAFE_CODE.match(code) or not supabase:
+        return {"ready": False}
+    rows = supabase.table("hotspot_vouchers").select("synced_at").eq("code", code).limit(1).execute().data or []
+    return {"ready": bool(rows and rows[0].get("synced_at"))}

@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { sanitizeTheme } from "@/lib/portalTheme";
+import { getSignedInUser, isSuperAdmin } from "@/lib/server";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://asuxwdfunyfsymjhmexx.supabase.co";
 const SERVICE_KEY =
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFzdXh3ZGZ1bnlmc3ltamhtZXh4Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc3MDM2NDQxMiwiZXhwIjoyMDg1OTQwNDEyfQ.2pRrcX7n_40pGrq6QTCtNA4_ThEs9YZQCgfsI3Zzqzk";
+    process.env.SUPABASE_SERVICE_ROLE_KEY || "";
 
 function getAdminClient() {
     return createClient(SUPABASE_URL, SERVICE_KEY, {
@@ -20,6 +21,7 @@ function mapTenantBranding(t: any) {
         brand_logo_url: t.brand_logo_url || "",
         brand_color: t.brand_color || "#7C3AED",
         brand_font: t.brand_font || "Plus Jakarta Sans",
+        portal_theme: t.portal_theme ?? null,
         support_phone: t.support_phone || t.phone || "",
         support_email: t.support_email || t.owner_email || "",
         require_terms: Boolean(t.require_terms),
@@ -93,6 +95,8 @@ export async function GET(request: Request) {
         const supabase = getAdminClient();
 
         if (listTenants) {
+            const caller = await getSignedInUser(request);
+            if (!caller || !isSuperAdmin(caller)) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
             const { data: tenants, error } = await supabase
                 .from("isp_tenants")
                 .select("id, company_name, owner_email")
@@ -118,15 +122,18 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
     try {
+        const caller = await getSignedInUser(request);
+        if (!caller) return NextResponse.json({ error: "Sign in required." }, { status: 401 });
         const body = await request.json();
         const {
             isp_id,
-            owner_id,
-            owner_email,
+            owner_id: _ignoredOwnerId,
+            owner_email: _ignoredOwnerEmail,
             network_name,
             brand_logo_url,
             brand_color,
             brand_font,
+            portal_theme,
             support_phone,
             support_email,
             require_terms,
@@ -134,12 +141,24 @@ export async function POST(request: Request) {
         } = body;
 
         const supabase = getAdminClient();
+        // Identity always comes from the verified session, never from the request body
+        const owner_id: string = caller.id;
+        const owner_email: string = caller.email || "";
 
         const existingTenant = await resolveTenantRecord(supabase, {
             ispId: isp_id,
             ownerId: owner_id,
             ownerEmail: owner_email,
         });
+
+        if (
+            existingTenant &&
+            !isSuperAdmin(caller) &&
+            existingTenant.owner_id !== caller.id &&
+            (existingTenant.owner_email || "").toLowerCase() !== owner_email.toLowerCase()
+        ) {
+            return NextResponse.json({ error: "You can only change your own network's branding." }, { status: 403 });
+        }
 
         const fullPayload: Record<string, any> = {};
         if (network_name !== undefined && network_name.trim()) fullPayload.company_name = network_name.trim();
@@ -151,6 +170,7 @@ export async function POST(request: Request) {
         if (brand_logo_url !== undefined) fullPayload.brand_logo_url = brand_logo_url;
         if (brand_color !== undefined) fullPayload.brand_color = brand_color;
         if (brand_font !== undefined) fullPayload.brand_font = brand_font;
+        if (portal_theme !== undefined) fullPayload.portal_theme = sanitizeTheme(portal_theme);
         if (require_terms !== undefined) fullPayload.require_terms = Boolean(require_terms);
         if (terms_text !== undefined) fullPayload.terms_text = terms_text;
 

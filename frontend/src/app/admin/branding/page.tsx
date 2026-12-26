@@ -17,6 +17,7 @@ import {
     Wifi,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase";
+import { authHeaders } from "@/lib/authFetch";
 import { getClientTenantContext } from "@/utils/tenant";
 import SettingsSidebar from "@/components/SettingsSidebar";
 
@@ -91,7 +92,7 @@ export default function BrandingPage() {
                 let targetId = storedIspId || resolvedId;
 
                 if (isSuperAdmin) {
-                    const listRes = await fetch("/api/branding?list=true");
+                    const listRes = await fetch("/api/branding?list=true", { headers: await authHeaders(supabase) });
                     if (listRes.ok) {
                         const listJson = await listRes.json();
                         const list = listJson.tenants || [];
@@ -143,7 +144,7 @@ export default function BrandingPage() {
         try {
             const res = await fetch("/api/branding", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: { "Content-Type": "application/json", ...(await authHeaders(supabase)) },
                 body: JSON.stringify({
                     isp_id: ispId || undefined,
                     owner_id: authUser?.id || undefined,
