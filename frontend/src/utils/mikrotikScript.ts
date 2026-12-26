@@ -234,6 +234,18 @@ export function buildMikrotikHotspotScript(
 
 :put "Verified MyNet login.html writes: \$updated"
 
+# Replace every login page still on the router with yours, then say clearly whether it worked
+:local portalOk false
+:foreach f in=[/file find name~"login\\\\.html\\\$"] do={
+    :local fn [/file get \$f name]
+    :if ((\$fn = "login.html") || (\$fn ~ "/login\\\\.html\\\$")) do={
+        :do { /tool fetch url="${loginHtmlUrl}" dst-path=\$fn mode=https check-certificate=no } on-error={ :put "Could not download the portal page to \$fn" }
+        :delay 2s
+        :do { :if ([:typeof [:find [/file get [find name=\$fn] contents] "hs-name="]] = "num") do={ :set portalOk true; :put "PORTAL PAGE OK: \$fn" } else={ :put "PORTAL PAGE NOT REPLACED: \$fn" } } on-error={ :put "Could not check \$fn" }
+    }
+}
+:if (\$portalOk = false) do={ :put "FAILED: customers will see the MikroTik login page. Check the router has internet, then run the setup command again." }
+
 # 4. Install 45s Outbound Heartbeat + Auto-Heal Script & Scheduler
 :do { /system scheduler remove [find name="mynet-heartbeat"] } on-error={}
 :do { /system script remove [find name="mynet-heartbeat"] } on-error={}
